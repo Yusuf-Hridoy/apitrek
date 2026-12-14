@@ -107,6 +107,53 @@ def test_e1_e2_not_checked_without_a_field():
     assert {c["id"]: c["status"] for c in checks}["E2"] == "not_checked"
 
 
+P0_REASON = ("Your normal request didn't work ({}), so we couldn't see how the API "
+             "handles a bad field. Fix the request and run again.")
+
+
+@pytest.mark.parametrize("p0_status", [403, 404])
+def test_e1_e2_not_checked_when_normal_request_fails(p0_status):
+    o_ = with_field(P0=o(p0_status, {"error": "nope"}),
+                    P1=o(403, {"error": "forbidden"}), P2=o(403, {"error": "forbidden"}))
+    for cid in ("E1", "E2"):
+        c = check(o_, cid)
+        assert c["status"] == "not_checked"
+        assert c["problem"] == P0_REASON.format(p0_status)
+        assert c["fix"] is None
+
+
+def test_e1_e2_not_checked_when_normal_request_gets_no_reply():
+    c = check(with_field(P0=FAIL, P1=o(400, {"error": "x"})), "E1")
+    assert c["status"] == "not_checked"
+    assert c["problem"] == P0_REASON.format("no reply")
+
+
+def test_e1_e2_grading_unchanged_when_normal_request_works():
+    o_ = with_field(P0=o(201, {"id": 1}),
+                    P1=o(400, {"errors": [{"field": "quantity"}]}), P2=o(400, {"error": "x"}))
+    assert check(o_, "E1")["status"] == "ready"
+    assert check(o_, "E2")["status"] == "partly"
+
+
+def test_result_carries_login_state_without_header_values():
+    result = ar.build_result(obs(auth_state="rejected", credential_headers=["Cookie"],
+                                 P0=o(403, {"reason": "Forbidden"})))
+    assert result["auth_check"] == {"state": "rejected", "status": 403,
+                                    "credential_headers": ["Cookie"]}
+
+
+def test_rejected_login_end_to_end(monkeypatch):
+    rec = Recorder(default=resp(403, "Forbidden", ct="text/plain"))
+    monkeypatch.setattr(ar, "safe_request", rec)
+    result = ar.run_agent_check("https://api.example.com/booking/1", "PUT",
+                                {"Cookie": "token=abc123"}, {"firstname": "Jim"})
+    assert result["auth_check"]["state"] == "rejected"
+    assert result["auth_check"]["status"] == 403
+    rows = {c["id"]: c for g in result["groups"] for c in g["checks"]}
+    assert rows["E1"]["status"] == rows["E2"]["status"] == "not_checked"
+    assert "abc123" not in json.dumps(result)
+
+
 # --- E3 / E4 / E5 -------------------------------------------------------------
 
 

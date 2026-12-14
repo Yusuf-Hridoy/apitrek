@@ -72,7 +72,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // header NAMES may appear; values never do. No auth_check (auto-fetch
     // off or an old saved session) renders nothing and removes any old banner.
     function renderAuthBanner(container, authCheck) {
-        const id = container === securityResults ? 'scanAuthBanner' : 'authBanner';
+        const id = container === securityResults ? 'scanAuthBanner'
+            : (container === agentReport ? 'agentAuthBanner' : 'authBanner');
         const el = document.getElementById(id);
         if (!authCheck || !authCheck.state) {
             if (el) el.remove();
@@ -1707,6 +1708,7 @@ document.addEventListener('DOMContentLoaded', () => {
         agentLoading.classList.add('hidden');
         agentError.classList.add('hidden');
         agentReport.classList.remove('hidden');
+        renderAuthBanner(agentReport, data.auth_check);
         renderAgentScore(data);
         agentGroups.innerHTML = '';
         let opened = false;

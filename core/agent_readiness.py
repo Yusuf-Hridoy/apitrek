@@ -361,6 +361,13 @@ def _grade_error_replies(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
     g = "Error replies"
     field, ftype = obs.get("field"), obs.get("field_type")
     checks = []
+    # The field probes only mean something when the normal request works:
+    # an API that rejects the login (or the path) never looks at the body.
+    p0 = obs.get("P0")
+    p0_ok = _ok(p0) and 200 <= p0["status"] < 300
+    p0_status = p0["status"] if _ok(p0) else "no reply"
+    p0_reason = (f"Your normal request didn't work ({p0_status}), so we couldn't see how "
+                 "the API handles a bad field. Fix the request and run again.")
 
     # E1: a wrong type on one field.
     name = "Bad value says which field is wrong"
@@ -371,7 +378,9 @@ def _grade_error_replies(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
                              problem="This request has no body field to change, so this couldn't be checked."))
     else:
         sent = f"{field} as {_FLIP_WORDS.get(ftype, 'the wrong type')}."
-        if not _ok(p1):
+        if not p0_ok:
+            checks.append(_check("E1", g, name, "not_checked", sent, _came_back(p1), p0_reason))
+        elif not _ok(p1):
             checks.append(_check("E1", g, name, "not_checked", sent, _came_back(p1), NO_REPLY))
         else:
             st = p1["status"]
@@ -396,7 +405,9 @@ def _grade_error_replies(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
                              problem="This request has no body field to remove, so this couldn't be checked."))
     else:
         sent = f"The same request without {field}."
-        if not _ok(p2):
+        if not p0_ok:
+            checks.append(_check("E2", g, name, "not_checked", sent, _came_back(p2), p0_reason))
+        elif not _ok(p2):
             checks.append(_check("E2", g, name, "not_checked", sent, _came_back(p2), NO_REPLY))
         else:
             st = p2["status"]
@@ -655,9 +666,16 @@ def build_result(observations: Dict[str, Any]) -> Dict[str, Any]:
         rows = [c for c in checks if c["group"] == group]
         rows.sort(key=lambda c: STATUS_ORDER[c["status"]])
         groups.append({"name": group, "checks": rows})
+    p0 = observations.get("P0")
     return {
         "endpoint": redact_url(observations.get("endpoint") or ""),
         "method": observations.get("method") or "GET",
+        # Same shape as the other modes' login banner. Header names only.
+        "auth_check": {
+            "state": observations.get("auth_state") or "unknown",
+            "status": p0["status"] if _ok(p0) else None,
+            "credential_headers": list(observations.get("credential_headers") or []),
+        },
         "score": summary["score"],
         "label": summary["label"],
         "counts": {k: summary[k] for k in ("ready", "partly", "not_ready", "not_checked")},

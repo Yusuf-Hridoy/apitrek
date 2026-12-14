@@ -2830,8 +2830,9 @@ details.cicd-export #cicdPreview { margin: 0 0.9rem 0.9rem; }
 /* Score card: ring, text, token box */
 .agent-score {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 20px;
+    gap: 16px 20px;
     background: var(--bg-secondary);
     border: 0.5px solid var(--border-color);
     border-radius: var(--radius-md);
@@ -2864,7 +2865,7 @@ details.cicd-export #cicdPreview { margin: 0 0.9rem 0.9rem; }
 .agent-ring-num, .agent-ring-of { position: relative; z-index: 1; display: block; text-align: center; }
 .agent-ring-num { font: 600 26px/1 var(--font-display); color: var(--text-primary); }
 .agent-ring-of { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
-.agent-score-body { flex: 1; min-width: 0; }
+.agent-score-body { flex: 1 1 220px; min-width: 0; }
 .agent-headline { font: 600 var(--fs-md)/var(--lh-tight) var(--font-display); color: var(--text-primary); margin: 0 0 4px; }
 .agent-target {
     font-family: var(--font-mono);
@@ -2874,16 +2875,17 @@ details.cicd-export #cicdPreview { margin: 0 0.9rem 0.9rem; }
     overflow-wrap: anywhere;
 }
 .agent-counts { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Token box: always its own row under the ring + text. */
 .agent-tokens {
-    flex-shrink: 0;
+    flex: 1 1 100%;
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
     padding: 0.625rem 0.875rem;
     border-radius: var(--radius-sm);
     background: var(--bg-inset);
     border: 1px solid var(--border-color);
-    text-align: right;
 }
 .agent-tokens-label { font-size: var(--fs-xs); color: var(--text-muted); }
 .agent-tokens-num { font: 600 var(--fs-md)/1.2 var(--font-display); color: var(--text-primary); }
@@ -2950,7 +2952,6 @@ details.cicd-export #cicdPreview { margin: 0 0.9rem 0.9rem; }
 .agent-legend { font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.5; }
 
 @media (max-width: 640px) {
-    .agent-score { flex-direction: column; align-items: flex-start; }
-    .agent-tokens { text-align: left; width: 100%; }
+    /* The card wraps on its own: ring, then text, then the token box. */
     .agent-pill { min-width: 0; }
 }
