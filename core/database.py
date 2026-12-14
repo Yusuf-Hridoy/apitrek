@@ -451,7 +451,7 @@ def get_recent_sessions(
     ``None`` means no filter and is for internal/test use only.
     """
     sql = """
-            SELECT s.id, s.endpoint, s.method, s.created_at, s.mode,
+            SELECT s.id, s.endpoint, s.method, s.created_at, s.mode, s.scan_json,
                    (SELECT COUNT(*) FROM test_cases t WHERE t.session_id = s.id) AS test_count,
                    (SELECT COUNT(*) FROM execution_results e
                      WHERE e.session_id = s.id AND e.passed = 1) AS passed_count,
@@ -466,7 +466,18 @@ def get_recent_sessions(
     sql += " ORDER BY s.id DESC LIMIT ?"
     with _connect() as conn:
         rows = conn.execute(sql, params).fetchall()
-    return [dict(row) for row in rows]
+    sessions = []
+    for row in rows:
+        item = dict(row)
+        scan_json = item.pop("scan_json", None)
+        # Agent Readiness rows show their score in the list ("score 58").
+        if item.get("mode") == "agent":
+            try:
+                item["score"] = (json.loads(scan_json) or {}).get("score") if scan_json else None
+            except (ValueError, TypeError):
+                item["score"] = None
+        sessions.append(item)
+    return sessions
 
 
 def get_session(

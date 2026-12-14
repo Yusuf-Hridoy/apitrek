@@ -238,6 +238,11 @@ document.addEventListener('DOMContentLoaded', () => {
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
         hideError();
+        // Enter / Ctrl+Enter in Agent mode runs the agent check, not generation.
+        if (currentMode === 'agent') {
+            runAgentBtn.click();
+            return;
+        }
         hideResults();
         setLoading(true);
 
@@ -389,8 +394,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (el) el.value = '';
             });
             // The button performs the action of the currently active mode:
-            // a security scan in Security mode, generation otherwise.
-            if (document.body.classList.contains('security-mode-active')) {
+            // a security scan in Security mode, an agent check in Agent mode,
+            // generation otherwise.
+            if (currentMode === 'agent') {
+                // Safe public GET: runs straight away, no confirm panel.
+                agentConfirmBypass = true;
+                runAgentBtn.click();
+            } else if (currentMode === 'security') {
                 // The scan handler rejects with no category selected, so for a
                 // one-click sample select all if the user hasn't picked any.
                 const boxes = owaspCategoriesEl.querySelectorAll('input[type="checkbox"]');
@@ -1054,21 +1064,48 @@ document.addEventListener('DOMContentLoaded', () => {
     let lastScan = null;
     let owaspLoaded = false;
 
+    // --- Agent Readiness mode ---
+    const modeAgentBtn = document.getElementById('modeAgent');
+    const agentSection = document.getElementById('agentSection');
+    const agentResults = document.getElementById('agentResults');
+    const runAgentBtn = document.getElementById('runAgentBtn');
+
+    // One place for each mode's nav button, title and subtitle.
+    const MODE_META = {
+        functional: {
+            nav: 'modeFunctional', title: 'Functional Testing',
+            subtitle: 'Generate and execute API test cases',
+        },
+        security: {
+            nav: 'modeSecurity', title: 'Security Scanning',
+            subtitle: 'Scan for OWASP API Top 10 vulnerabilities',
+        },
+        agent: {
+            nav: 'modeAgent', title: 'Agent Readiness',
+            subtitle: 'Check if an AI agent could use this API without help',
+        },
+    };
+    let currentMode = 'functional';
+
     function setMode(mode) {
-        const isSecurity = mode === 'security';
-        modeFunctionalBtn.classList.toggle('active', !isSecurity);
-        modeSecurityBtn.classList.toggle('active', isSecurity);
-        document.body.classList.toggle('security-mode-active', isSecurity);
-        modeSubtitle.textContent = isSecurity
-            ? 'Scan for OWASP API Top 10 vulnerabilities'
-            : 'Generate and execute API test cases';
-        securitySection.classList.toggle('hidden', !isSecurity);
-        submitBtn.classList.toggle('hidden', isSecurity);
+        if (!MODE_META[mode]) mode = 'functional';
+        currentMode = mode;
+        Object.entries(MODE_META).forEach(([key, meta]) => {
+            const btn = document.getElementById(meta.nav);
+            if (btn) btn.classList.toggle('active', key === mode);
+        });
+        document.body.classList.toggle('security-mode-active', mode === 'security');
+        document.body.classList.toggle('agent-mode-active', mode === 'agent');
+        modeSubtitle.textContent = MODE_META[mode].subtitle;
+        securitySection.classList.toggle('hidden', mode !== 'security');
+        agentSection.classList.toggle('hidden', mode !== 'agent');
+        submitBtn.classList.toggle('hidden', mode !== 'functional');
         hideError();
         hideResults();
         // Switching modes always resets the Results panel to its empty state.
         securityResults.classList.add('hidden');
-        if (isSecurity && !owaspLoaded) {
+        agentResults.classList.add('hidden');
+        if (mode === 'security' && !owaspLoaded) {
             loadOwaspCategories();
         }
     }
@@ -1110,13 +1147,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function goToTesting(mode) {
         setMode(mode);
-        viewTitle.textContent = mode === 'security' ? 'Security Scanning' : 'Functional Testing';
-        setActiveNav(mode === 'security' ? 'modeSecurity' : 'modeFunctional');
+        viewTitle.textContent = MODE_META[currentMode].title;
+        setActiveNav(MODE_META[currentMode].nav);
         showView('testing');
     }
 
     modeFunctionalBtn.addEventListener('click', () => goToTesting('functional'));
     modeSecurityBtn.addEventListener('click', () => goToTesting('security'));
+    modeAgentBtn.addEventListener('click', () => goToTesting('agent'));
     document.getElementById('navHistory').addEventListener('click', () => {
         setActiveNav('navHistory');
         showView('history');
@@ -1383,23 +1421,25 @@ document.addEventListener('DOMContentLoaded', () => {
     // backend. Set by the sample flow, which targets a safe public endpoint.
     let scanConfirmBypass = false;
 
-    function scanConfirmSlot() {
-        let el = document.getElementById('scanConfirmPanel');
+    // Inline "this will send N requests" confirm panel, shared by the
+    // security scan and the agent check. The count comes from the mode's
+    // plan endpoint, which sends nothing; a vague fallback covers a failure.
+    function confirmSlot(id, beforeEl) {
+        let el = document.getElementById(id);
         if (!el) {
             el = document.createElement('div');
-            el.id = 'scanConfirmPanel';
+            el.id = id;
             el.className = 'scan-confirm-panel hidden';
-            runScanBtn.before(el);
+            beforeEl.before(el);
         }
         return el;
     }
 
-    async function showScanConfirmPanel(payload) {
-        const slot = scanConfirmSlot();
-        // Accurate count from the backend; vague fallback if it's unavailable.
-        let countText = 'about 25';
+    async function showConfirmPanel({ slotId, beforeEl, planUrl, payload, noun, fallback, runLabel, onRun }) {
+        const slot = confirmSlot(slotId, beforeEl);
+        let countText = fallback;
         try {
-            const res = await fetch('/api/security/plan', {
+            const res = await fetch(planUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload),
@@ -1418,15 +1458,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const msg = document.createElement('p');
         msg.className = 'scan-confirm-msg';
         msg.textContent =
-            `This scan will send ${countText} ${payload.method} requests to ${host}. ` +
+            `This ${noun} will send ${countText} ${payload.method} requests to ${host}. ` +
             'On a real API, that can create or change data. Continue?';
         const runBtn = document.createElement('button');
         runBtn.type = 'button';
         runBtn.className = 'btn-danger';
-        runBtn.textContent = 'Run scan';
+        runBtn.textContent = runLabel;
         runBtn.addEventListener('click', () => {
             slot.classList.add('hidden');
-            runSecurityScan(payload);
+            onRun(payload);
         });
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
@@ -1435,6 +1475,14 @@ document.addEventListener('DOMContentLoaded', () => {
         cancelBtn.addEventListener('click', () => slot.classList.add('hidden'));
         slot.append(msg, runBtn, cancelBtn);
         slot.classList.remove('hidden');
+    }
+
+    function showScanConfirmPanel(payload) {
+        return showConfirmPanel({
+            slotId: 'scanConfirmPanel', beforeEl: runScanBtn, planUrl: '/api/security/plan',
+            payload, noun: 'scan', fallback: 'about 25', runLabel: 'Run scan',
+            onRun: runSecurityScan,
+        });
     }
 
     async function runSecurityScan(payload) {
@@ -1542,6 +1590,246 @@ document.addEventListener('DOMContentLoaded', () => {
 
     exportSecMdBtn.addEventListener('click', () => exportSecurityReport('markdown'));
     exportSecHtmlBtn.addEventListener('click', () => exportSecurityReport('html'));
+
+    // --- Agent Readiness: run, render, export ---
+    const agentLoading = document.getElementById('agentLoading');
+    const agentError = document.getElementById('agentError');
+    const agentReport = document.getElementById('agentReport');
+    const agentScore = document.getElementById('agentScore');
+    const agentGroups = document.getElementById('agentGroups');
+    const agentExportBtn = document.getElementById('agentExportBtn');
+    const agentCopyFixesBtn = document.getElementById('agentCopyFixesBtn');
+    let lastAgent = null;
+    // Set by the sample flow, which targets a safe public GET.
+    let agentConfirmBypass = false;
+
+    const AGENT_STATUS = {
+        not_ready: { label: 'NOT READY', pill: 'pill--bad' },
+        partly: { label: 'PARTLY', pill: 'pill--warn' },
+        ready: { label: 'READY', pill: 'pill--ok' },
+        not_checked: { label: 'NOT CHECKED', pill: 'pill--neutral' },
+    };
+
+    function showAgentPanel() {
+        emptyState.classList.add('hidden');
+        resultsSkeleton.classList.add('hidden');
+        resultsSection.classList.add('hidden');
+        securityResults.classList.add('hidden');
+        agentResults.classList.remove('hidden');
+    }
+
+    function agentBand(score) {
+        if (score === null || score === undefined) return 'neutral';
+        if (score >= 80) return 'ok';
+        if (score >= 50) return 'warn';
+        return 'bad';
+    }
+
+    function renderAgentScore(data) {
+        const score = data.score;
+        const band = agentBand(score);
+        const counts = data.counts || {};
+        const sent = data.requests_sent || 0;
+        // Hidden under 250 tokens (sessions saved before that rule carry small values).
+        const tokens = data.tokens && data.tokens.avg_tokens >= 250 ? data.tokens : null;
+        const tokenBox = tokens ? `
+            <div class="agent-tokens">
+                <span class="agent-tokens-label">Tokens per error reply</span>
+                <strong class="agent-tokens-num">about ${Number(tokens.avg_tokens).toLocaleString('en-US')}</strong>
+                ${tokens.ratio >= 2 ? `<span class="agent-tokens-ratio">about ${Number(tokens.ratio).toLocaleString('en-US')}x more than needed</span>` : ''}
+            </div>` : '';
+        agentScore.innerHTML = `
+            <div class="agent-score">
+                <div class="agent-ring agent-ring--${band}" style="--pct:${score === null || score === undefined ? 0 : score}">
+                    <span class="agent-ring-num">${score === null || score === undefined ? '&mdash;' : score}</span>
+                    <span class="agent-ring-of">of 100</span>
+                </div>
+                <div class="agent-score-body">
+                    <p class="agent-headline">${escapeHtml(data.label || '')}</p>
+                    <p class="agent-target">${escapeHtml(data.method || '')} ${escapeHtml(data.endpoint || '')} · ${plural(sent, 'request', 'requests')} sent</p>
+                    <div class="agent-counts">
+                        <span class="pill pill--ok">&#10003; ${counts.ready || 0} ready</span>
+                        <span class="pill pill--warn">&#9888; ${counts.partly || 0} partly</span>
+                        <span class="pill pill--bad">&#10007; ${counts.not_ready || 0} not ready</span>
+                    </div>
+                </div>
+                ${tokenBox}
+            </div>`;
+    }
+
+    function cameBackText(cb) {
+        if (!cb) return '';
+        if (cb.error) return 'No reply (the request timed out or was refused).';
+        const lines = [`HTTP ${cb.status}`];
+        if (cb.content_type) lines.push(`Content-Type: ${cb.content_type}`);
+        if (cb.preview) lines.push('', cb.preview);
+        return lines.join('\n');
+    }
+
+    function agentRow(check) {
+        const meta = AGENT_STATUS[check.status] || AGENT_STATUS.not_checked;
+        const row = document.createElement('div');
+        row.className = `agent-row agent-row--${check.status}`;
+        const parts = [];
+        if (check.sent) {
+            parts.push(`<p class="agent-row-line"><strong>We sent:</strong> ${escapeHtml(check.sent)}</p>`);
+        }
+        if (check.came_back) {
+            parts.push('<p class="agent-row-line"><strong>What came back:</strong></p>');
+            parts.push(`<pre class="agent-pre">${escapeHtml(cameBackText(check.came_back))}</pre>`);
+        }
+        if (check.problem) {
+            const label = check.status === 'not_checked' ? 'Why not checked:' : 'Problem:';
+            parts.push(`<p class="agent-row-line"><strong>${label}</strong> ${escapeHtml(check.problem)}</p>`);
+        }
+        if (check.fix && (check.status === 'partly' || check.status === 'not_ready')) {
+            parts.push('<p class="agent-row-line"><strong>Fix it like this:</strong></p>');
+            parts.push(`<pre class="agent-pre agent-fix">${escapeHtml(check.fix)}</pre>`);
+        }
+        row.innerHTML = `
+            <button type="button" class="agent-row-head" aria-expanded="false">
+                <span class="pill ${meta.pill} agent-pill">${meta.label}</span>
+                <span class="agent-row-name">${escapeHtml(check.name)}</span>
+                <span class="agent-chevron" aria-hidden="true">&#9662;</span>
+            </button>
+            <div class="agent-row-body hidden">${parts.join('')}</div>`;
+        const head = row.querySelector('.agent-row-head');
+        const body = row.querySelector('.agent-row-body');
+        head.addEventListener('click', () => {
+            const open = body.classList.toggle('hidden') === false;
+            head.setAttribute('aria-expanded', String(open));
+            row.classList.toggle('open', open);
+        });
+        return row;
+    }
+
+    function renderAgentResults(data) {
+        agentLoading.classList.add('hidden');
+        agentError.classList.add('hidden');
+        agentReport.classList.remove('hidden');
+        renderAgentScore(data);
+        agentGroups.innerHTML = '';
+        let opened = false;
+        (data.groups || []).forEach((group) => {
+            const wrap = document.createElement('div');
+            wrap.className = 'agent-group';
+            const title = document.createElement('h3');
+            title.className = 'agent-group-title';
+            title.textContent = group.name;
+            wrap.appendChild(title);
+            // NOT READY first, then PARTLY, READY, NOT CHECKED.
+            const order = { not_ready: 0, partly: 1, ready: 2, not_checked: 3 };
+            const checks = (group.checks || []).slice()
+                .sort((a, b) => (order[a.status] ?? 4) - (order[b.status] ?? 4));
+            checks.forEach((check) => {
+                const row = agentRow(check);
+                if (!opened && check.status === 'not_ready') {
+                    row.querySelector('.agent-row-head').click();
+                    opened = true;
+                }
+                wrap.appendChild(row);
+            });
+            agentGroups.appendChild(wrap);
+        });
+    }
+
+    function agentFixList(data) {
+        const lines = [];
+        (data.groups || []).forEach((g) => (g.checks || []).forEach((c) => {
+            if ((c.status === 'partly' || c.status === 'not_ready') && c.problem) {
+                lines.push(`- ${c.name}: ${c.problem}`);
+            }
+        }));
+        return lines.join('\n');
+    }
+
+    async function runAgentCheck(payload) {
+        runAgentBtn.disabled = true;
+        runAgentBtn.querySelector('.btn-text').textContent = 'Checking...';
+        runAgentBtn.querySelector('.spinner').classList.remove('hidden');
+        showAgentPanel();
+        agentReport.classList.add('hidden');
+        agentError.classList.add('hidden');
+        agentLoading.classList.remove('hidden');
+        try {
+            const res = await fetch('/api/agent/check', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const { data } = await readBody(res);
+            if (!res.ok || !data) {
+                // Apitrek's own failure: a friendly message, never a NOT READY.
+                const msg = serverErrorMessage(res, data);
+                agentLoading.classList.add('hidden');
+                agentError.textContent = msg;
+                agentError.classList.remove('hidden');
+                showError(msg);
+                return;
+            }
+            lastAgent = data;
+            renderAgentResults(data);
+            showToast('Agent check complete.', 'success');
+            loadHistory();
+        } catch (err) {
+            agentLoading.classList.add('hidden');
+            agentError.textContent = NETWORK_FAILURE_MESSAGE;
+            agentError.classList.remove('hidden');
+            showError(NETWORK_FAILURE_MESSAGE);
+        } finally {
+            runAgentBtn.disabled = false;
+            runAgentBtn.querySelector('.btn-text').textContent = 'Run Agent Check';
+            runAgentBtn.querySelector('.spinner').classList.add('hidden');
+        }
+    }
+
+    runAgentBtn.addEventListener('click', () => {
+        hideError();
+        const endpoint = document.getElementById('endpoint').value.trim();
+        if (!endpoint) {
+            showError('Please enter an API endpoint to check.');
+            return;
+        }
+        const { headers, body } = getRequestExtras();
+        const method = document.getElementById('method').value.toUpperCase();
+        const payload = { endpoint, method, headers, body };
+        const bypass = agentConfirmBypass;
+        agentConfirmBypass = false;
+        if (!bypass && !['GET', 'HEAD'].includes(method)) {
+            showConfirmPanel({
+                slotId: 'agentConfirmPanel', beforeEl: runAgentBtn, planUrl: '/api/agent/plan',
+                payload, noun: 'check', fallback: 'about 10', runLabel: 'Run check',
+                onRun: runAgentCheck,
+            });
+            return;
+        }
+        runAgentCheck(payload);
+    });
+
+    agentExportBtn.addEventListener('click', () => {
+        if (!lastAgent) {
+            showError('Run an agent check first.');
+            return;
+        }
+        downloadFromApi('/api/agent/report', {
+            result: lastAgent,
+            endpoint: lastAgent.endpoint || '',
+        }, 'agent-readiness-report.md', 'Agent readiness report exported.');
+    });
+
+    agentCopyFixesBtn.addEventListener('click', () => {
+        if (!lastAgent) return;
+        const text = agentFixList(lastAgent);
+        if (!text) {
+            showToast('Nothing to fix — every checked item is ready.', 'info');
+            return;
+        }
+        navigator.clipboard.writeText(text).then(() => {
+            showToast('📋 Fix list copied', 'success');
+        }).catch(() => {
+            showError('Copy failed. Your browser blocked clipboard access.');
+        });
+    });
 
     // --- OpenAPI import & contract testing ---
     // TEMPORARILY HIDDEN: the "Import from OpenAPI" button is removed from the
@@ -1772,26 +2060,34 @@ document.addEventListener('DOMContentLoaded', () => {
         renderHistory();
     }
 
-    function isSecuritySession(s) {
-        return s.mode === 'security';
+    // Which History tab a session belongs to.
+    function sessionMode(s) {
+        if (s && s.mode === 'security') return 'security';
+        if (s && s.mode === 'agent') return 'agent';
+        return 'functional';
     }
 
-    function renderHistory() {
-        const funcCount = allSessions.filter((s) => !isSecuritySession(s)).length;
-        const secCount = allSessions.filter(isSecuritySession).length;
-        const fc = document.getElementById('histCountFunctional');
-        const sc = document.getElementById('histCountSecurity');
-        if (fc) fc.textContent = funcCount;
-        if (sc) sc.textContent = secCount;
+    const HISTORY_COUNT_IDS = {
+        functional: 'histCountFunctional',
+        security: 'histCountSecurity',
+        agent: 'histCountAgent',
+    };
+    const HISTORY_EMPTY_HINTS = {
+        functional: 'Generate tests to see them here',
+        security: 'Run a security scan to see it here',
+        agent: 'Run an agent check to see it here',
+    };
 
-        const sessions = allSessions.filter((s) =>
-            historyMode === 'security' ? isSecuritySession(s) : !isSecuritySession(s)
-        );
+    function renderHistory() {
+        Object.entries(HISTORY_COUNT_IDS).forEach(([mode, id]) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = allSessions.filter((s) => sessionMode(s) === mode).length;
+        });
+
+        const sessions = allSessions.filter((s) => sessionMode(s) === historyMode);
 
         if (!sessions.length) {
-            const hint = historyMode === 'security'
-                ? 'Run a security scan to see it here'
-                : 'Generate tests to see them here';
+            const hint = HISTORY_EMPTY_HINTS[historyMode] || HISTORY_EMPTY_HINTS.functional;
             historyList.innerHTML = `
                 <div class="history-empty">
                     <p>No ${historyMode} sessions yet</p>
@@ -1802,20 +2098,26 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         historyList.innerHTML = '';
         sessions.forEach((s) => {
-            const security = isSecuritySession(s);
+            const mode = sessionMode(s);
             const item = document.createElement('div');
             item.className = 'history-item';
             const date = (s.created_at || '').slice(0, 16).replace('T', ' ');
             const execInfo = s.executed_count ? ` · ${s.passed_count}/${s.executed_count} passed` : '';
-            // Rerun re-executes stored functional tests — not meaningful for scans.
-            const rerunBtn = security
+            // Rerun re-executes stored functional tests — not meaningful for scans or checks.
+            const rerunBtn = mode !== 'functional'
                 ? ''
                 : '<button type="button" data-action="rerun" data-tooltip="Re-runs all tests from this session">Rerun</button>';
+            let detail;
+            if (mode === 'agent') {
+                detail = (s.score === null || s.score === undefined) ? 'not scored' : `score ${s.score}`;
+            } else {
+                detail = `${s.test_count || 0} ${mode === 'security' ? 'checks' : 'tests'}${execInfo}`;
+            }
             item.innerHTML = `
                 <span class="history-endpoint">${escapeHtml(s.method)} ${escapeHtml(s.endpoint)}</span>
                 <div class="history-meta">
                     <span>${escapeHtml(date)}</span>
-                    <span>${s.test_count || 0} ${security ? 'checks' : 'tests'}${execInfo}</span>
+                    <span>${escapeHtml(detail)}</span>
                 </div>
                 <div class="history-actions">
                     <button type="button" data-action="load">Load</button>
@@ -1990,15 +2292,25 @@ document.addEventListener('DOMContentLoaded', () => {
                 showToast('Stored credentials were redacted — re-enter them to run authenticated requests.', 'info');
             }
 
-            const isSecurity = mode === 'security';
-            goToTesting(isSecurity ? 'security' : 'functional');
+            const sMode = sessionMode({ mode });
+            const isSecurity = sMode === 'security';
+            goToTesting(sMode);
 
             // Restore the generated test cases (and any run results) so the user
             // sees them instantly instead of having to regenerate. Functional
             // sessions rebuild the case list, scorecard, summary bar, and the
             // stability strip; security sessions rebuild the scan view.
             const cases = s.test_cases || [];
-            if (isSecurity) {
+            if (sMode === 'agent') {
+                if (s.scan && Array.isArray(s.scan.groups)) {
+                    lastAgent = s.scan;
+                    showAgentPanel();
+                    renderAgentResults(s.scan);
+                    showToast('Session restored — agent check loaded.', 'success');
+                } else {
+                    showToast('Session loaded into the form.', 'success');
+                }
+            } else if (isSecurity) {
                 if (s.scan && Array.isArray(s.scan.findings)) {
                     lastScan = s.scan;
                     renderScanResults(s.scan);
@@ -2160,6 +2472,7 @@ document.addEventListener('DOMContentLoaded', () => {
         resultsSection.classList.remove('hidden');
         emptyState.classList.add('hidden');
         securityResults.classList.add('hidden');
+        agentResults.classList.add('hidden');
     }
 
     function hideResults() {

@@ -36,6 +36,7 @@
                     <div class="nav-label">Modes</div>
                     <button type="button" id="modeFunctional" class="nav-item active">Functional Testing</button>
                     <button type="button" id="modeSecurity" class="nav-item" data-tooltip="Scans for OWASP API Top 10 vulnerabilities">Security Scanning</button>
+                    <button type="button" id="modeAgent" class="nav-item" data-tooltip="Checks if an AI agent could use this API without help">Agent Readiness</button>
                 </div>
                 <div class="nav-section">
                     <div class="nav-label">Workspace</div>
@@ -188,6 +189,15 @@
                             </div>
                             <button type="button" id="runScanBtn" class="btn-danger">
                                 <span class="btn-text">Run Security Scan</span>
+                                <span class="spinner hidden"></span>
+                            </button>
+                        </section>
+
+                        <section id="agentSection" class="card hidden">
+                            <h2>Agent Readiness Check</h2>
+                            <p class="agent-intro">Sends a few wrong requests on purpose, reads the rate-limit headers, and looks for the files agents use to find an API. Each request is sent once. Your API is never flooded.</p>
+                            <button type="button" id="runAgentBtn" class="btn-primary">
+                                <span class="btn-text">Run Agent Check</span>
                                 <span class="spinner hidden"></span>
                             </button>
                         </section>
@@ -356,6 +366,24 @@
                                 </table>
                                 </div>
                             </section>
+
+                            <section id="agentResults" class="hidden">
+                                <div id="agentLoading" class="agent-loading hidden">
+                                    <p class="agent-loading-text">Checking how your API handles mistakes&hellip;</p>
+                                    <div class="skeleton skeleton-card"></div>
+                                    <div class="skeleton skeleton-card"></div>
+                                </div>
+                                <div id="agentError" class="scan-error hidden"></div>
+                                <div id="agentReport" class="hidden">
+                                    <div id="agentScore"></div>
+                                    <div id="agentGroups"></div>
+                                    <div class="results-actions agent-actions">
+                                        <button type="button" id="agentExportBtn" class="btn-secondary">Export report</button>
+                                        <button type="button" id="agentCopyFixesBtn" class="btn-secondary">Copy fix list</button>
+                                    </div>
+                                    <p class="agent-legend">ready = an agent can handle it alone · partly = works, but the agent has to guess · not ready = an agent would get stuck · click a check to see what we sent and how to fix it</p>
+                                </div>
+                            </section>
                         </section>
                     </div>
                 </div>
@@ -370,6 +398,9 @@
                         </button>
                         <button type="button" class="history-tab" data-mode="security">
                             Security <span class="history-tab-count" id="histCountSecurity">0</span>
+                        </button>
+                        <button type="button" class="history-tab" data-mode="agent">
+                            Agent <span class="history-tab-count" id="histCountAgent">0</span>
                         </button>
                     </div>
                     <div id="historyList">
@@ -405,6 +436,14 @@
 
                     <h2>Security Scanning</h2>
                     <p>Switch to <strong>Security Scanning</strong> to probe the endpoint against the <strong>OWASP API Top 10</strong>. Only scan APIs you own or are authorized to test. Results include a risk score and an exportable Markdown/HTML report.</p>
+
+                    <h2>Agent Readiness</h2>
+                    <p>Switch to <strong>Agent Readiness</strong> to see if an AI agent could use the endpoint without a person stepping in. It sends a few wrong requests on purpose (a field with the wrong type, a missing field, a path that doesn't exist, a request without login), reads the rate-limit headers on a normal reply, and looks for <code>openapi.json</code>, <code>llms.txt</code> and <code>/.well-known/mcp.json</code>.</p>
+                    <ul>
+                        <li>It sends about 6&ndash;10 requests, each one once. It never floods your API to force a rate limit.</li>
+                        <li>For POST, PUT, PATCH and DELETE it asks first, because the wrong requests use the same method.</li>
+                        <li>You get a score out of 100 and a list of checks marked <strong>ready</strong>, <strong>partly</strong> or <strong>not ready</strong>, each with what was sent, what came back and how to fix it. Export it as a Markdown report.</li>
+                    </ul>
 
                     <h2>History</h2>
                     <p>Every generation and run is saved. Open <strong>History</strong> to reload, rerun, or delete past sessions.</p>

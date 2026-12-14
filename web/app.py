@@ -28,6 +28,7 @@ from web.routes import execute
 from web.routes import security
 from web.routes import openapi
 from web.routes import history
+from web.routes import agent
 from core.database import init_db
 
 
@@ -95,6 +96,7 @@ app.include_router(execute.router, prefix="/api")
 app.include_router(security.router, prefix="/api")
 app.include_router(openapi.router, prefix="/api")
 app.include_router(history.router, prefix="/api")
+app.include_router(agent.router, prefix="/api")
 app.mount("/static", GuardedStaticFiles(directory=str(PROJECT_ROOT / "web" / "static")), name="static")
 
 _STATIC_DIR = PROJECT_ROOT / "web" / "static"
