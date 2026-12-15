@@ -1605,11 +1605,21 @@ document.addEventListener('DOMContentLoaded', () => {
     let agentConfirmBypass = false;
 
     const AGENT_STATUS = {
-        not_ready: { label: 'NOT READY', pill: 'pill--bad' },
-        partly: { label: 'PARTLY', pill: 'pill--warn' },
-        ready: { label: 'READY', pill: 'pill--ok' },
-        not_checked: { label: 'NOT CHECKED', pill: 'pill--neutral' },
+        not_ready: { label: 'Not ready' },
+        partly: { label: 'Partly' },
+        ready: { label: 'Ready' },
+        not_checked: { label: 'Not checked' },
     };
+
+    // Inspection tag: a status dot plus the status word, both in the status color.
+    function agentTag(status, text) {
+        return `<span class="agent-tag agent-tag--${status}"><span class="agent-dot" aria-hidden="true"></span>${text}</span>`;
+    }
+
+    const AGENT_CHEVRON =
+        '<svg class="agent-chevron" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">' +
+        '<path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+        'stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     function showAgentPanel() {
         emptyState.classList.add('hidden');
@@ -1649,9 +1659,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     <p class="agent-headline">${escapeHtml(data.label || '')}</p>
                     <p class="agent-target">${escapeHtml(data.method || '')} ${escapeHtml(data.endpoint || '')} · ${plural(sent, 'request', 'requests')} sent</p>
                     <div class="agent-counts">
-                        <span class="pill pill--ok">&#10003; ${counts.ready || 0} ready</span>
-                        <span class="pill pill--warn">&#9888; ${counts.partly || 0} partly</span>
-                        <span class="pill pill--bad">&#10007; ${counts.not_ready || 0} not ready</span>
+                        ${agentTag('ready', `${counts.ready || 0} ready`)}
+                        ${agentTag('partly', `${counts.partly || 0} partly`)}
+                        ${agentTag('not_ready', `${counts.not_ready || 0} not ready`)}
                     </div>
                 </div>
                 ${tokenBox}
@@ -1672,26 +1682,28 @@ document.addEventListener('DOMContentLoaded', () => {
         const row = document.createElement('div');
         row.className = `agent-row agent-row--${check.status}`;
         const parts = [];
+        const field = (label, inner) =>
+            `<div class="agent-field"><p class="agent-field-label">${label}</p>${inner}</div>`;
         if (check.sent) {
-            parts.push(`<p class="agent-row-line"><strong>We sent:</strong> ${escapeHtml(check.sent)}</p>`);
+            parts.push(field('We sent', `<p class="agent-field-text">${escapeHtml(check.sent)}</p>`));
         }
         if (check.came_back) {
-            parts.push('<p class="agent-row-line"><strong>What came back:</strong></p>');
-            parts.push(`<pre class="agent-pre">${escapeHtml(cameBackText(check.came_back))}</pre>`);
+            parts.push(field('What came back',
+                `<pre class="agent-pre">${escapeHtml(cameBackText(check.came_back))}</pre>`));
         }
         if (check.problem) {
-            const label = check.status === 'not_checked' ? 'Why not checked:' : 'Problem:';
-            parts.push(`<p class="agent-row-line"><strong>${label}</strong> ${escapeHtml(check.problem)}</p>`);
+            const label = check.status === 'not_checked' ? 'Why not checked' : 'Problem';
+            parts.push(field(label, `<p class="agent-field-text">${escapeHtml(check.problem)}</p>`));
         }
         if (check.fix && (check.status === 'partly' || check.status === 'not_ready')) {
-            parts.push('<p class="agent-row-line"><strong>Fix it like this:</strong></p>');
-            parts.push(`<pre class="agent-pre agent-fix">${escapeHtml(check.fix)}</pre>`);
+            parts.push(field('Fix it like this',
+                `<pre class="agent-pre agent-fix">${escapeHtml(check.fix)}</pre>`));
         }
         row.innerHTML = `
             <button type="button" class="agent-row-head" aria-expanded="false">
-                <span class="pill ${meta.pill} agent-pill">${meta.label}</span>
+                ${agentTag(check.status, meta.label)}
                 <span class="agent-row-name">${escapeHtml(check.name)}</span>
-                <span class="agent-chevron" aria-hidden="true">&#9662;</span>
+                ${AGENT_CHEVRON}
             </button>
             <div class="agent-row-body hidden">${parts.join('')}</div>`;
         const head = row.querySelector('.agent-row-head');
@@ -1747,7 +1759,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function runAgentCheck(payload) {
         runAgentBtn.disabled = true;
-        runAgentBtn.querySelector('.btn-text').textContent = 'Checking...';
+        runAgentBtn.querySelector('.btn-text').textContent = 'Checking…';
         runAgentBtn.querySelector('.spinner').classList.remove('hidden');
         showAgentPanel();
         agentReport.classList.add('hidden');

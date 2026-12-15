@@ -2817,27 +2817,28 @@ details.cicd-export #cicdPreview { margin: 0 0.9rem 0.9rem; }
 
 .agent-intro {
     font-size: var(--fs-sm);
+    line-height: 20px;
     color: var(--text-secondary);
-    margin: 0.25rem 0 1rem;
+    margin: 4px 0 16px;
 }
 
 .agent-loading-text {
     font-size: var(--fs-sm);
     color: var(--text-secondary);
-    margin-bottom: 0.75rem;
+    margin-bottom: 12px;
 }
 
-/* Score card: ring, text, token box */
+/* Score card: ring (the gauge), text, token box. Spacing on a 4px grid. */
 .agent-score {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 16px 20px;
+    gap: 16px 24px;
     background: var(--bg-secondary);
-    border: 0.5px solid var(--border-color);
+    border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
-    padding: 1rem 1.25rem;
-    margin-bottom: 1.25rem;
+    padding: 20px;
+    margin-bottom: 24px;
 }
 .agent-ring {
     --ring: var(--neutral);
@@ -2855,7 +2856,7 @@ details.cicd-export #cicdPreview { margin: 0 0.9rem 0.9rem; }
 .agent-ring::after {
     content: "";
     position: absolute;
-    inset: 10px;
+    inset: 8px;
     border-radius: 50%;
     background: var(--bg-secondary);
 }
@@ -2863,95 +2864,166 @@ details.cicd-export #cicdPreview { margin: 0 0.9rem 0.9rem; }
 .agent-ring--warn { --ring: var(--warn); }
 .agent-ring--bad  { --ring: var(--bad); }
 .agent-ring-num, .agent-ring-of { position: relative; z-index: 1; display: block; text-align: center; }
-.agent-ring-num { font: 600 26px/1 var(--font-display); color: var(--text-primary); }
-.agent-ring-of { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
+.agent-ring-num {
+    font: 500 28px/1 var(--font-display);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+}
+.agent-ring-of { font-size: var(--fs-xs); line-height: 16px; color: var(--text-muted); margin-top: 4px; }
 .agent-score-body { flex: 1 1 220px; min-width: 0; }
-.agent-headline { font: 600 var(--fs-md)/var(--lh-tight) var(--font-display); color: var(--text-primary); margin: 0 0 4px; }
+.agent-headline {
+    font: 500 var(--fs-md)/24px var(--font-display);
+    color: var(--text-primary);
+    margin: 0 0 4px;
+}
 .agent-target {
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
+    line-height: 16px;
     color: var(--text-secondary);
-    margin: 0 0 8px;
+    margin: 0 0 12px;
     overflow-wrap: anywhere;
 }
-.agent-counts { display: flex; flex-wrap: wrap; gap: 8px; }
-/* Token box: always its own row under the ring + text. */
+.agent-counts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+
+/* Inspection tag: status dot + status word, both in the status color */
+.agent-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font: 500 var(--fs-sm)/20px var(--font-body);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.agent-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+    flex-shrink: 0;
+}
+.agent-tag--ready       { color: var(--ok); }
+.agent-tag--partly      { color: var(--warn); }
+.agent-tag--not_ready   { color: var(--bad); }
+.agent-tag--not_checked { color: var(--text-muted); }
+
+/* Token box: always its own row under the ring + text */
 .agent-tokens {
     flex: 1 1 100%;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 4px 12px;
-    padding: 0.625rem 0.875rem;
+    padding: 12px 16px;
     border-radius: var(--radius-sm);
     background: var(--bg-inset);
     border: 1px solid var(--border-color);
 }
-.agent-tokens-label { font-size: var(--fs-xs); color: var(--text-muted); }
-.agent-tokens-num { font: 600 var(--fs-md)/1.2 var(--font-display); color: var(--text-primary); }
-.agent-tokens-ratio { font-size: var(--fs-xs); color: var(--warn); }
+.agent-tokens-label { font-size: var(--fs-xs); line-height: 16px; color: var(--text-muted); }
+.agent-tokens-num {
+    font: 500 var(--fs-md)/24px var(--font-display);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+}
+.agent-tokens-ratio { font-size: var(--fs-xs); line-height: 16px; color: var(--text-secondary); }
 
-/* Grouped checks */
-.agent-group { margin-bottom: 1.25rem; }
+/* Grouped checks: one list per group, hairlines between rows */
+.agent-group { margin-bottom: 24px; }
 .agent-group-title {
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--text-muted);
-    margin: 0 0 0.5rem;
+    font: 500 var(--fs-sm)/20px var(--font-body);
+    color: var(--text-secondary);
+    margin: 0 0 8px;
 }
 .agent-row {
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
+    border-bottom-width: 0;
     background: var(--bg-secondary);
-    margin-bottom: 6px;
 }
-.agent-row--not_ready { border-left: 3px solid var(--bad); }
-.agent-row--partly    { border-left: 3px solid var(--warn); }
-.agent-row--ready     { border-left: 3px solid var(--ok); }
-.agent-row--not_checked { border-left: 3px solid var(--border-strong); }
+.agent-row:first-of-type { border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.agent-row:last-of-type {
+    border-bottom-width: 1px;
+    border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+.agent-row:only-of-type { border-radius: var(--radius-sm); }
 .agent-row-head {
     width: 100%;
+    min-height: 44px;
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    padding: 0.625rem 0.75rem;
+    gap: 12px;
+    padding: 12px 16px;
     background: transparent;
     border: none;
+    border-radius: inherit;
     color: var(--text-primary);
     font: inherit;
     text-align: left;
     cursor: pointer;
+    transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.agent-row-head:hover { background: var(--bg-inset); }
 .agent-row-head:focus-visible { outline: 2px solid var(--interactive); outline-offset: -2px; }
-.agent-pill { min-width: 92px; justify-content: center; }
-.agent-row-name { flex: 1; min-width: 0; font-size: var(--fs-sm); font-weight: 500; overflow-wrap: anywhere; }
-.agent-chevron { color: var(--text-muted); transition: transform 0.15s ease; }
+.agent-row-head .agent-tag { flex: 0 0 104px; }
+.agent-row-name {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--fs-sm);
+    line-height: 20px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+.agent-chevron {
+    flex-shrink: 0;
+    color: var(--text-muted);
+    transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
 .agent-row.open .agent-chevron { transform: rotate(180deg); }
-.agent-row-body { padding: 0 0.75rem 0.75rem; border-top: 1px solid var(--border-color); }
-.agent-row-line { font-size: var(--fs-sm); color: var(--text-secondary); margin: 0.625rem 0 0; }
-.agent-row-line strong { color: var(--text-primary); }
+.agent-row-body {
+    padding: 0 16px 16px;
+    border-top: 1px solid var(--border-color);
+}
+
+/* Inside an open row: label, then content; evidence quiet, fix reads as the answer */
+.agent-field { margin-top: 12px; }
+.agent-field-label {
+    font: 500 var(--fs-xs)/16px var(--font-body);
+    color: var(--text-muted);
+    margin: 0 0 4px;
+}
+.agent-field-text {
+    font-size: var(--fs-sm);
+    line-height: 20px;
+    color: var(--text-primary);
+    margin: 0;
+}
 .agent-pre {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--fs-xs);
+    line-height: 20px;
     background: var(--bg-inset);
-    color: var(--text-primary);
+    color: var(--text-secondary);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    padding: 0.625rem 0.75rem;
-    margin-top: 6px;
+    border-radius: 4px;
+    padding: 12px;
+    margin: 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     max-height: 260px;
     overflow-y: auto;
 }
+.agent-pre.agent-fix {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+}
 
-.agent-actions { margin: 0.25rem 0 0.75rem; flex-wrap: wrap; }
-.agent-legend { font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.5; }
+.agent-actions { margin: 8px 0 12px; gap: 8px; flex-wrap: wrap; }
+.agent-legend { font-size: var(--fs-xs); color: var(--text-muted); line-height: 16px; }
 
 @media (max-width: 640px) {
     /* The card wraps on its own: ring, then text, then the token box. */
-    .agent-pill { min-width: 0; }
+    .agent-score { padding: 16px; }
+    .agent-row-head { padding: 12px; }
+    .agent-row-head .agent-tag { flex-basis: 96px; }
+    .agent-row-body { padding: 0 12px 12px; }
 }
