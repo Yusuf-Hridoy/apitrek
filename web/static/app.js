@@ -1354,6 +1354,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderScanResults(data) {
+        securityResults.classList.remove('is-pending');
         if (securityScanLoading) securityScanLoading.classList.add('hidden');
         if (securityScanError) securityScanError.classList.add('hidden');
         const band = riskBand(data.risk_score || 0);
@@ -1591,8 +1592,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // A scan error is shown in the Results panel only, not also in the
-    // top banner.
+    // top banner. Like Agent mode, the error replaces the results: no
+    // scorecard, exports or filter tabs until the next successful scan.
     function showScanError(msg) {
+        lastScan = null;
+        securityResults.classList.add('is-pending');
         if (securityScanLoading) securityScanLoading.classList.add('hidden');
         if (securityScanError) {
             securityScanError.textContent = msg;
@@ -1603,6 +1607,11 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             showError(msg);
         }
+    }
+
+    function vulnerabilityCountText(n) {
+        if (!n) return 'No vulnerabilities found';
+        return `${n} ${n === 1 ? 'vulnerability' : 'vulnerabilities'} found`;
     }
 
     async function runSecurityScan(payload) {
@@ -1617,6 +1626,7 @@ document.addEventListener('DOMContentLoaded', () => {
         resultsSkeleton.classList.add('hidden');
         resultsSection.classList.add('hidden');
         securityResults.classList.remove('hidden');
+        securityResults.classList.add('is-pending');
         if (securityScanError) securityScanError.classList.add('hidden');
         if (securityScanLoading) securityScanLoading.classList.remove('hidden');
 
@@ -1633,10 +1643,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             lastScan = data;
             renderScanResults(data);
-            showToast(
-                `✅ Security scan complete — ${(data.summary || {}).vulnerable_count || 0} vulnerabilities found`,
-                'success'
-            );
+            showToast(`✅ Security scan complete — ${vulnerabilityCountText(
+                (data.summary || {}).vulnerable_count || 0)}`, 'success');
         } catch (err) {
             showScanError(NETWORK_FAILURE_MESSAGE);
         } finally {
@@ -1650,7 +1658,7 @@ document.addEventListener('DOMContentLoaded', () => {
         hideError();
         const endpoint = document.getElementById('endpoint').value.trim();
         if (!endpoint) {
-            showError('Please enter an API endpoint to scan.');
+            showError(SCAN_EMPTY_ENDPOINT_MESSAGE);
             return;
         }
         const categories = selectedCategories();
@@ -1868,6 +1876,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // An error replaces the old result in the Results panel. It is shown
     // there only, not also in the top banner.
+    const AGENT_EMPTY_ENDPOINT_MESSAGE = 'Please enter an API endpoint to check.';
+    const SCAN_EMPTY_ENDPOINT_MESSAGE = 'Please enter an API endpoint to scan.';
+
+    // Typing an endpoint clears the "enter an endpoint" message in every
+    // mode, and Agent mode goes back to its empty state.
+    if (endpointInput) {
+        endpointInput.addEventListener('input', () => {
+            if (!endpointInput.value.trim()) return;
+            setFieldError('endpoint', 'endpointError', null);
+            if (!errorSection.classList.contains('hidden') &&
+                errorMessage.textContent === SCAN_EMPTY_ENDPOINT_MESSAGE) {
+                hideError();
+            }
+            if (!agentError.classList.contains('hidden') &&
+                agentError.textContent === AGENT_EMPTY_ENDPOINT_MESSAGE) {
+                agentError.classList.add('hidden');
+                agentResults.classList.add('hidden');
+                emptyState.classList.remove('hidden');
+            }
+        });
+    }
+
     function showAgentError(msg) {
         lastAgent = null;
         showAgentPanel();
@@ -1917,7 +1947,7 @@ document.addEventListener('DOMContentLoaded', () => {
         hideError();
         const endpoint = document.getElementById('endpoint').value.trim();
         if (!endpoint) {
-            showAgentError('Please enter an API endpoint to check.');
+            showAgentError(AGENT_EMPTY_ENDPOINT_MESSAGE);
             return;
         }
         const { headers, body } = getRequestExtras();
@@ -2687,7 +2717,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (assertions.length && lists.assertions) {
             const legend = document.createElement('p');
             legend.className = 'ground-legend';
-            legend.innerHTML = '<span class="ground-verified">✓ verified</span> = checked against the real fetched response &middot; <span class="ground-unverified">⚠ unverified</span> = model-generated, confirm before trusting &middot; click a badge to see why';
+            legend.innerHTML = '<span class="ground-verified">✓ verified</span> = checked against the real fetched response &middot; <span class="ground-unverified">⚠ unverified</span> = model-generated, confirm before trusting &middot; <span class="ground-checked">checked on run</span> = the AI couldn\'t point to the field, but the run checked it against the real response &middot; click a badge to see why';
             lists.assertions.appendChild(legend);
             if (data.stability && data.stability.ran) {
                 const stabLegend = document.createElement('p');

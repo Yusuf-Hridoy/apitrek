@@ -20,11 +20,15 @@ import requests
 
 from core.assertion_rules import (
     MULTI_CASE_STATUS_REASON,
+    condition_skip_reason,
     resolve_field_path,
     rule_checks_value,
     rule_field_and_value,
     rule_implies_absence,
     status_code_rule,
+    status_condition,
+    status_matches_condition,
+    unquoted_named_target,
     unwrap_field_path,
     values_equal,
 )
@@ -91,6 +95,18 @@ def _run_assertion_rule(
     never count as passed checks.
     """
     rule = str(rule)
+    conditional = False
+
+    # "When 429 is returned, ..." only applies to that status. On any other
+    # reply the rule wasn't checked (Needs Review, never a failure); on a
+    # matching reply the rest of the rule is checked as usual.
+    condition = status_condition(rule)
+    if condition is not None:
+        if not status_matches_condition(status_code, condition["codes"]):
+            return False, condition_skip_reason(condition["label"], status_code), False
+        rule = condition["rest"]
+        conditional = True
+
     lowered = rule.lower()
 
     # Status-code rules first: "status code is 200", "must return HTTP 200",
@@ -105,6 +121,9 @@ def _run_assertion_rule(
         return status_code in codes, f"Expected HTTP {joined}, got {status_code}", True
 
     target, expected_value = rule_field_and_value(rule)
+    if target is None and conditional:
+        # "On 401, a WWW-Authenticate header must be present"
+        target = unquoted_named_target(rule)
     if target is None:
         return False, "Rule not mechanically verifiable — manual review recommended", False
     wants_absent = rule_implies_absence(rule)

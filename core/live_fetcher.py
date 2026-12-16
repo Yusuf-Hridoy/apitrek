@@ -16,6 +16,13 @@ class LiveFetchError(Exception):
     pass
 
 
+class InvalidTargetError(LiveFetchError):
+    """The URL or method can't be used (bad format, blocked address). The
+    target API was never contacted, so this is the caller's input, not an
+    upstream failure."""
+    pass
+
+
 MAX_RESPONSE_SIZE_BYTES = 1024 * 1024  # 1 MB
 REQUEST_TIMEOUT_SECONDS = 10
 
@@ -40,16 +47,16 @@ def _send(
     connection errors, oversized responses, HTML bodies and 5xx statuses.
     """
     if not endpoint or not isinstance(endpoint, str):
-        raise LiveFetchError("Invalid or missing endpoint URL.")
+        raise InvalidTargetError("Invalid or missing endpoint URL.")
 
     if not _is_valid_url(endpoint):
-        raise LiveFetchError(
+        raise InvalidTargetError(
             "Invalid URL format. Please provide a valid http:// or https:// URL."
         )
 
     method = method.upper().strip()
     if method not in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}:
-        raise LiveFetchError(f"Unsupported HTTP method: {method}")
+        raise InvalidTargetError(f"Unsupported HTTP method: {method}")
 
     request_headers: Dict[str, str] = {}
     if headers:
@@ -70,7 +77,7 @@ def _send(
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except BlockedURLError as e:
-        raise LiveFetchError(str(e))
+        raise InvalidTargetError(str(e)) from e
     except requests.exceptions.Timeout:
         raise LiveFetchError(
             f"Request timed out after {REQUEST_TIMEOUT_SECONDS} seconds."

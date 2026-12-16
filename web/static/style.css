@@ -3053,3 +3053,9 @@ details.cicd-export #cicdPreview { margin: 0 0.9rem 0.9rem; }
     .agent-row-head .agent-tag { flex-basis: 96px; }
     .agent-row-body { padding: 0 12px 12px; }
 }
+
+/* A failed or running scan shows only the error or the loading skeletons:
+   no empty scorecard, exports, filter tabs or sub-heading. */
+#securityResults.is-pending > :not(#securityScanLoading):not(#securityScanError) {
+    display: none;
+}

@@ -408,3 +408,82 @@ def status_code_rule(rule: str) -> Optional[Dict[str, Any]]:
         return None
     multi_case = len(codes) > 1 and bool(";" in text or _CONDITION_RE.search(text))
     return {"codes": codes, "multi_case": multi_case}
+
+
+# --- leading status conditions -----------------------------------------------
+
+# "When 429 is returned, ...", "On 401 or 403, ...", "For 4xx responses, ...":
+# the rest of the rule only applies to replies with that status. Matched only
+# at the start of the rule, so a number elsewhere ("args.num == 123") is never
+# read as a condition.
+_CODE_TOKEN = r"(?:HTTP\s+)?(?:[1-5]\d{2}|[1-5]xx)\b"
+_LEAD_WORD = (
+    r"(?:a|an|the|http|status|code|response|reply|server|api|it|is|was|"
+    r"returns?|returned|gets?|rate[ -]?limited|with)"
+)
+_STATUS_CONDITION_RE = re.compile(
+    r"^\s*(?:when|if|on|for)\s+"
+    r"(?:" + _LEAD_WORD + r"\s+)*\(?\s*"
+    r"(?P<codes>" + _CODE_TOKEN + r"(?:\s*(?:,|/|\bor\b|\band\b)\s*" + _CODE_TOKEN + r")*)"
+    r"\s*\)?"
+    r"(?:\s+(?:is|are|was|gets?)\s+(?:returned|sent|received))?"
+    r"(?:\s+(?:status(?:\s+codes?)?|codes?|responses?|replies|errors?))?"
+    r"\s*(?:[,:;]|\bthen\b)\s*(?P<rest>\S.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_CODE_TOKEN_RE = re.compile(r"\b([1-5](?:\d{2}|xx))\b", re.IGNORECASE)
+
+
+def status_condition(rule: str) -> Optional[Dict[str, Any]]:
+    """Split a leading status condition off a rule, or return None.
+
+    Returns ``{"codes": ["429"] / ["4xx"], "label": "429", "rest": "..."}``.
+    """
+    match = _STATUS_CONDITION_RE.match(str(rule))
+    if not match:
+        return None
+    codes = []
+    for token in _CODE_TOKEN_RE.findall(match.group("codes")):
+        token = token.lower()
+        if token not in codes:
+            codes.append(token)
+    rest = match.group("rest").strip()
+    if not codes or not rest:
+        return None
+    return {"codes": codes, "label": " or ".join(codes), "rest": rest}
+
+
+def status_matches_condition(status: Any, codes: List[str]) -> bool:
+    """True when ``status`` matches one of the condition codes ("429", "4xx")."""
+    text = str(status)
+    for code in codes:
+        if code.endswith("xx"):
+            if len(text) == 3 and text[0] == code[0]:
+                return True
+        elif text == code:
+            return True
+    return False
+
+
+def condition_skip_reason(label: str, status: Any) -> str:
+    return (
+        f"Only applies when the reply is {label}. "
+        f"This reply was {status}, so it wasn't checked."
+    )
+
+
+# "a WWW-Authenticate header", "an error field": an unquoted name before
+# header/field/key. Only read for the rest of a conditional rule, so rules
+# without a status condition (and the exports) keep today's reading.
+_NAMED_TARGET_RE = re.compile(
+    r"\b(?:a|an|the)\s+([A-Za-z_][\w-]*)\s+(?:header|field|key|property)\b",
+    re.IGNORECASE,
+)
+_NOT_A_NAME = set(_WRAPPER_PREFIXES) | {"valid", "required", "new", "custom", "same"}
+
+
+def unquoted_named_target(rule: str) -> Optional[str]:
+    match = _NAMED_TARGET_RE.search(str(rule))
+    if not match or match.group(1).lower() in _NOT_A_NAME:
+        return None
+    return match.group(1)

@@ -1142,5 +1142,80 @@ def test_status_rule_with_alternatives_is_unchanged():
     assert detail == "Expected HTTP 200 or 201, got 201"
 
 
+# --- leading status conditions ("When 429 is returned, ...") ---------------
+
+RETRY_AFTER_RULE = (
+    "When 429 is returned, a 'Retry-After' header must be present with a "
+    "positive integer value."
+)
+
+
+def test_conditional_rule_on_other_status_is_not_checked():
+    ok, detail, verifiable = _run_assertion_rule(RETRY_AFTER_RULE, {"id": 1}, 200, {})
+    assert (ok, verifiable) == (False, False)
+    assert detail == (
+        "Only applies when the reply is 429. This reply was 200, so it wasn't checked."
+    )
+
+
+def test_conditional_rule_on_matching_status_is_checked():
+    assert _run_assertion_rule(RETRY_AFTER_RULE, {}, 429, {"Retry-After": "30"})[::2] == (True, True)
+    ok, detail, verifiable = _run_assertion_rule(RETRY_AFTER_RULE, {}, 429, {})
+    assert (ok, verifiable) == (False, True)
+    assert "MISSING" in detail
+
+
+def test_conditional_rule_with_a_list_of_codes():
+    rule = "On 401 or 403, a WWW-Authenticate header must be present"
+    ok, detail, verifiable = _run_assertion_rule(rule, {}, 200, {})
+    assert (ok, verifiable) == (False, False)
+    assert "Only applies when the reply is 401 or 403. This reply was 200" in detail
+    ok, detail, verifiable = _run_assertion_rule(rule, {}, 401, {})
+    assert (ok, verifiable) == (False, True)
+    assert _run_assertion_rule(rule, {}, 403, {"WWW-Authenticate": "Bearer"})[::2] == (True, True)
+
+
+def test_conditional_rule_with_a_status_class():
+    rule = "For 4xx responses, the body must contain an error field"
+    assert _run_assertion_rule(rule, {"error": "x"}, 404, {})[::2] == (True, True)
+    ok, detail, verifiable = _run_assertion_rule(rule, {"id": 1}, 200, {})
+    assert (ok, verifiable) == (False, False)
+    assert "Only applies when the reply is 4xx. This reply was 200" in detail
+
+
+@pytest.mark.parametrize("rule", [
+    "when the response is 429, a 'Retry-After' header must be present",
+    "If the status is 429, a 'Retry-After' header must be present",
+    "if a 429 is returned, a 'Retry-After' header must be present",
+    "on 429: a 'Retry-After' header must be present",
+    "for 429 responses, a 'Retry-After' header must be present",
+    "When rate limited (429), a 'Retry-After' header must be present",
+])
+def test_condition_phrasings(rule):
+    ok, detail, verifiable = _run_assertion_rule(rule, {}, 200, {})
+    assert (ok, verifiable) == (False, False)
+    assert detail.startswith("Only applies when the reply is 429.")
+    assert _run_assertion_rule(rule, {}, 429, {"Retry-After": "1"})[::2] == (True, True)
+
+
+@pytest.mark.parametrize("rule,data,status,expected", [
+    ("Status code must be 200", {}, 200, (True, True)),
+    ("Status code must be 200", {}, 404, (False, True)),
+    ("must return HTTP 200", {}, 200, (True, True)),
+    ("args.num == 123", {"args": {"num": 123}}, 200, (True, True)),
+    ("args.num == 123", {"args": {"num": 9}}, 200, (False, True)),
+    ("On success, status code 200", {}, 200, (True, True)),
+])
+def test_rules_without_a_leading_condition_are_unchanged(rule, data, status, expected):
+    assert _run_assertion_rule(rule, data, status, {})[::2] == expected
+
+
+def test_unquoted_name_is_only_read_after_a_condition():
+    ok, detail, verifiable = _run_assertion_rule(
+        "The body must contain an error field", {"error": "x"}, 404, {})
+    assert verifiable is False
+    assert "not mechanically verifiable" in detail
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

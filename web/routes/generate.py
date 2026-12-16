@@ -16,7 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.generator import generate_test_cases
 from core.auth_check import classify_auth, is_auth_test
-from core.live_fetcher import fetch_api_response, fetch_with_status, LiveFetchError
+from core.live_fetcher import (
+    fetch_api_response, fetch_with_status, InvalidTargetError, LiveFetchError,
+)
 from core.stability_check import (
     apply_stability_to_assertions,
     compare_responses,
@@ -140,8 +142,9 @@ def generate_tests(request: Request, response: Response, payload: GenerateReques
             headers = {str(k): str(v) for k, v in payload.headers.items()}
 
         # 401/403 no longer abort generation: the status is reported back so
-        # the auth state can be classified and shown to the user. Hard fetch
-        # failures (5xx, timeouts, blocked URLs) still abort with a 502.
+        # the auth state can be classified and shown to the user. A blocked
+        # or invalid URL is the user's input (400); a target that fails
+        # (5xx, timeout, no connection) still aborts with a 502.
         try:
             result_fetch = fetch_with_status(
                 endpoint=endpoint,
@@ -149,6 +152,8 @@ def generate_tests(request: Request, response: Response, payload: GenerateReques
                 headers=headers,
                 request_body=payload.request_body,
             )
+        except InvalidTargetError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         except LiveFetchError as e:
             raise HTTPException(status_code=502, detail=str(e))
         auth_check = classify_auth(headers, result_fetch["status"])
