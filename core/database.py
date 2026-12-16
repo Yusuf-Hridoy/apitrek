@@ -439,6 +439,14 @@ def save_execution_results(session_id: int, results: List[Dict[str, Any]]) -> in
     return len(rows)
 
 
+# Only each test case's latest result counts, the same way a reload shows
+# it: a rerun replaces the earlier outcome instead of adding to the total.
+# Legacy rows saved without an id can't be told apart, so each one counts.
+_LATEST_RESULT = """(e.test_case_id = '' OR e.id = (
+    SELECT MAX(e2.id) FROM execution_results e2
+     WHERE e2.session_id = e.session_id AND e2.test_case_id = e.test_case_id))"""
+
+
 def get_recent_sessions(
     limit: int = 20, client_id: Optional[str] = None
 ) -> List[Dict[str, Any]]:
@@ -454,11 +462,13 @@ def get_recent_sessions(
             SELECT s.id, s.endpoint, s.method, s.created_at, s.mode, s.scan_json,
                    (SELECT COUNT(*) FROM test_cases t WHERE t.session_id = s.id) AS test_count,
                    (SELECT COUNT(*) FROM execution_results e
-                     WHERE e.session_id = s.id AND e.passed = 1) AS passed_count,
+                     WHERE e.session_id = s.id AND {latest}
+                       AND COALESCE(e.outcome, CASE WHEN e.passed = 1 THEN 'passed'
+                                                    ELSE 'failed' END) = 'passed') AS passed_count,
                    (SELECT COUNT(*) FROM execution_results e
-                     WHERE e.session_id = s.id) AS executed_count
+                     WHERE e.session_id = s.id AND {latest}) AS executed_count
             FROM sessions s
-        """
+        """.format(latest=_LATEST_RESULT)
     params: tuple = (limit,)
     if client_id is not None:
         sql += " WHERE s.client_id = ?"

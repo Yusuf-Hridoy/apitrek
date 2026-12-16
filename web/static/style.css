@@ -5,8 +5,8 @@
     --bg-elevated: #ffffff;
     --bg-inset: #efeae0;
     --text-primary: #1a2b2f;
-    --text-secondary: #5a6f74;
-    --text-muted: #8a9ba0;
+    --text-secondary: #586c71;   /* 4.5:1 on the grey pill background too */
+    --text-muted: #5a6a6f;   /* 4.5:1 on every light surface */
     --border-color: #e2ddd2;
     --border-strong: #cdc6b8;
     --brand: #b8863a;
@@ -14,13 +14,13 @@
     --brand-subtle: #f7edd8;
     --interactive: #0e7d94;
     --interactive-hover: #0a6478;
-    --ok: #0d9f6e;
+    --ok: #0a7752;           /* darker for 4.5:1 text contrast, same hue */
     --ok-subtle: #e3f5ee;
-    --warn: #d9691f;
+    --warn: #a65018;
     --warn-subtle: #fbeadd;
-    --bad: #d64545;
+    --bad: #c62c2c;
     --bad-subtle: #fbe6e6;
-    --neutral: #5a6f74;
+    --neutral: #586c71;
     --neutral-subtle: #eef0ec;
     --font-display: "Space Grotesk", system-ui, sans-serif;
     --font-body: "Inter", system-ui, sans-serif;
@@ -68,7 +68,7 @@
     --bg-inset: #0d1c22;
     --text-primary: #e6f0f0;
     --text-secondary: #94b0b4;
-    --text-muted: #6a8991;
+    --text-muted: #8da5ab;   /* 4.5:1 on every dark surface */
     --border-color: #244752;
     --border-strong: #356070;
     --brand: #e0b064;
@@ -915,7 +915,10 @@ textarea {
     box-shadow: var(--shadow);
     padding: 12px 24px;
     display: flex;
-    gap: 20px;
+    flex-wrap: wrap;              /* six items must never push the page sideways */
+    align-items: center;
+    gap: 8px 20px;
+    min-width: 0;
     border-bottom: 1px solid var(--border-color);
     border-radius: var(--radius);
     margin-bottom: 1rem;
@@ -1158,7 +1161,7 @@ textarea {
 
 .findings-table {
     width: 100%;
-    min-width: 420px;             /* below this the wrap scrolls rather than crushing columns */
+    min-width: 500px;             /* below this the wrap scrolls rather than crushing columns */
     border-collapse: collapse;
     font-size: var(--fs-sm);
     table-layout: fixed;          /* columns fit the panel exactly, no overflow */
@@ -1181,17 +1184,18 @@ textarea {
    share and Status gets the rest — both wrap to 2-3 lines at normal panel
    widths instead of scrolling or shattering. */
 .findings-table .severity-badge { padding: 2px 7px; }   /* trim so the badge fits its column */
-.findings-table col.col-sev    { width: 76px; }
+.findings-table col.col-sev    { width: 88px; }    /* "Critical" chip fits whole */
 .findings-table col.col-owasp  { width: 78px; }
-.findings-table col.col-title  { width: 30%; }
+.findings-table col.col-title  { width: 26%; }
 .findings-table col.col-status { width: auto; }
-.findings-table col.col-act    { width: 62px; }
+.findings-table col.col-act    { width: 72px; }    /* "Details ▾" button fits whole */
 
 /* Status chips wrap inside the column — long prose chips (e.g. "no stack
    traces / secrets", "Missing headers: ...") would overflow with nowrap */
 .findings-table td:nth-child(4) code {
-    display: inline-block;
-    max-width: 100%;
+    display: inline;              /* wraps with the text; inline-block at 100% overflowed after "got" */
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
     white-space: normal;
     overflow-wrap: break-word;
     word-break: normal;
@@ -1210,8 +1214,11 @@ textarea {
     font-size: var(--fs-sm);
 }
 
-/* Narrow screens: findings become stacked, labeled cards. */
-@media (max-width: 640px) {
+/* Findings become stacked, labeled cards whenever the results panel is too
+   narrow for the table. The panel is at most ~540px wide and only passes
+   ~510px from a 1440px window; below that Status was squeezed to ~60px and
+   words broke mid-letter. (No container queries in this project yet.) */
+@media (max-width: 1439px) {
     .findings-table,
     .findings-table thead,
     .findings-table tbody,
@@ -1381,6 +1388,13 @@ button.stab-tag:focus-visible { outline: 2px solid var(--interactive); outline-o
     color: var(--warn);
     background: var(--warn-subtle);
 }
+
+/* An unverified rule that a real run checked: neutral, not a status colour. */
+.ground-checked {
+    color: var(--text-secondary);
+    background: var(--neutral-subtle);
+}
+.ground-evidence.is-neutral { background: var(--neutral-subtle); }
 
 .ground-legend {
     font-size: 12px;
@@ -1787,6 +1801,11 @@ button.stab-tag:focus-visible { outline: 2px solid var(--interactive); outline-o
         /* Sticky below the fixed menu button (top: 16px) so it never covers the summary text */
         top: 3.25rem;
     }
+}
+
+/* Phones: the stacked bar is too tall to stay pinned over the cards. */
+@media (max-width: 640px) {
+    .execution-summary { position: static; }
 }
 
 /* Phase A fixes: active-looking action buttons */
@@ -2740,7 +2759,6 @@ button:active:not(:disabled) {
 .empty-group { padding: 0.5rem 0.2rem; font-size: 0.82rem; }
 
 /* Phase 2: verdict-led expanded body */
-.case-row .case-id { opacity: 0.85; }
 
 .outcome {
     display: flex;
@@ -2908,6 +2926,14 @@ details.cicd-export #cicdPreview { margin: 0 0.9rem 0.9rem; }
 .agent-tag--not_checked { color: var(--text-muted); }
 
 /* Token box: always its own row under the ring + text */
+/* Some probes got no reply: the score may be too high. Quiet, not a warning colour. */
+.agent-incomplete {
+    margin: 12px 0 24px;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--text-secondary);
+}
+
 .agent-tokens {
     flex: 1 1 100%;
     display: flex;

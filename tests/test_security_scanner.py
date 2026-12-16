@@ -910,7 +910,7 @@ def test_plan_rejects_blocked_target(client):
     res = client.post("/api/security/plan",
                       json={"endpoint": "http://127.0.0.1/admin", "method": "POST"})
     assert res.status_code == 400
-    assert "non-public address" in res.json()["detail"]
+    assert "local or private addresses" in res.json()["detail"]
 
 
 if __name__ == "__main__":

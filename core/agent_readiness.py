@@ -4,8 +4,9 @@ Agent Readiness — can an AI agent use this API without a human stepping in?
 Two halves:
 
 - **Probing** (``run_agent_check``) sends a few deliberately wrong requests
-  plus the discovery lookups, each exactly once, all through ``safe_request``.
-  No bursts, no retries, no loops.
+  plus the discovery lookups, each once, all through ``safe_request``. No
+  bursts, no loops. A request that gets no reply at all (timeout or refused
+  connection) is tried one more time; a request that got any reply never is.
 - **Grading** (``grade_checks``, ``score``, ``token_cost``, ``build_result``)
   is pure: it only reads observations, so it is testable with fake replies.
 
@@ -19,6 +20,8 @@ import re
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit, urlunsplit
+
+import requests
 
 from core.agent_readiness_fixes import fix_for
 from core.auth_check import classify_auth, credential_header_names
@@ -198,17 +201,32 @@ def observe(resp: Any) -> Dict[str, Any]:
     }
 
 
+def _no_reply(attempts: int) -> Dict[str, Any]:
+    return {"status": None, "headers": {}, "content_type": "", "body_text": "",
+            "body_chars": 0, "json": None, "error": "no reply", "attempts": attempts}
+
+
 def _send(method: str, url: str, headers: Dict[str, Any], body: Any = None) -> Dict[str, Any]:
-    try:
-        resp = safe_request(
-            method, url, headers=headers,
-            json=body if body is not None and method not in ("GET", "HEAD") else None,
-            timeout=PROBE_TIMEOUT_SECONDS,
-        )
-    except Exception:
-        return {"status": None, "headers": {}, "content_type": "", "body_text": "",
-                "body_chars": 0, "json": None, "error": "no reply"}
-    return observe(resp)
+    """One probe. Tried a second time only when the first try got no reply
+    at all (timeout or refused connection); ``attempts`` says how many
+    requests were sent."""
+    for attempt in (1, 2):
+        try:
+            resp = safe_request(
+                method, url, headers=headers,
+                json=body if body is not None and method not in ("GET", "HEAD") else None,
+                timeout=PROBE_TIMEOUT_SECONDS,
+            )
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+            if attempt == 2:
+                return _no_reply(attempt)
+            continue
+        except Exception:
+            return _no_reply(attempt)
+        o = observe(resp)
+        o["attempts"] = attempt
+        return o
+    return _no_reply(2)  # not reached
 
 
 def run_agent_check(
@@ -217,7 +235,8 @@ def run_agent_check(
     headers: Optional[Dict[str, Any]] = None,
     body: Any = None,
 ) -> Dict[str, Any]:
-    """Send the probes (each once) and return the graded result.
+    """Send the probes (each once, plus one retry when a probe got no reply)
+    and return the graded result.
 
     Raises ``BlockedURLError`` before anything is sent when the endpoint is
     not a public URL.
@@ -229,9 +248,14 @@ def run_agent_check(
     start = time.perf_counter()
     sent = 0
 
+    def send(*args) -> Dict[str, Any]:
+        nonlocal sent
+        o = _send(*args)
+        sent += o["attempts"]  # retries count as requests sent
+        return o
+
     # P0: the user's real request as-is; its status decides the login state.
-    p0 = _send(method, endpoint, headers, body)
-    sent += 1
+    p0 = send(method, endpoint, headers, body)
     auth = classify_auth(headers, p0["status"])
 
     obs: Dict[str, Any] = {
@@ -249,31 +273,25 @@ def run_agent_check(
         obs["field_type"] = _type_name(original)
         flipped = dict(body)
         flipped[field] = _flip(original)
-        obs["P1"] = _send(method, endpoint, _with_json_accept(headers), flipped)
+        obs["P1"] = send(method, endpoint, _with_json_accept(headers), flipped)
         missing = {k: v for k, v in body.items() if k != field}
-        obs["P2"] = _send(method, endpoint, _with_json_accept(headers), missing)
-        sent += 2
+        obs["P2"] = send(method, endpoint, _with_json_accept(headers), missing)
 
-    obs["P3"] = _send("GET", _not_found_url(endpoint), _with_json_accept(headers))
-    sent += 1
+    obs["P3"] = send("GET", _not_found_url(endpoint), _with_json_accept(headers))
 
     if auth["state"] == "authenticated":
         creds = set(auth["credential_headers"])
         stripped = {k: v for k, v in headers.items() if k not in creds}
-        obs["P4"] = _send(method, endpoint, _with_json_accept(stripped), body)
-        sent += 1
+        obs["P4"] = send(method, endpoint, _with_json_accept(stripped), body)
 
     # Discovery: origin only, no user headers (so no credentials).
     accept_json = {"Accept": "application/json"}
-    obs["P5"] = _send("GET", origin + "/openapi.json", accept_json)
-    sent += 1
+    obs["P5"] = send("GET", origin + "/openapi.json", accept_json)
     if obs["P5"]["status"] != 200:
-        obs["P5"] = _send("GET", origin + "/swagger.json", accept_json)
+        obs["P5"] = send("GET", origin + "/swagger.json", accept_json)
         obs["P5_path"] = "/swagger.json"
-        sent += 1
-    obs["P6"] = _send("GET", origin + "/llms.txt", {"Accept": "text/plain"})
-    obs["P7"] = _send("GET", origin + "/.well-known/mcp.json", accept_json)
-    sent += 2
+    obs["P6"] = send("GET", origin + "/llms.txt", {"Accept": "text/plain"})
+    obs["P7"] = send("GET", origin + "/.well-known/mcp.json", accept_json)
 
     result = build_result(obs)
     result["requests_sent"] = sent
@@ -366,8 +384,10 @@ def _grade_error_replies(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
     p0 = obs.get("P0")
     p0_ok = _ok(p0) and 200 <= p0["status"] < 300
     p0_status = p0["status"] if _ok(p0) else "no reply"
-    p0_reason = (f"Your normal request didn't work ({p0_status}), so we couldn't see how "
-                 "the API handles a bad field. Fix the request and run again.")
+
+    def p0_reason(what: str) -> str:
+        return (f"Your normal request didn't work ({p0_status}), so we couldn't see how "
+                f"the API handles a {what}. Fix the request and run again.")
 
     # E1: a wrong type on one field.
     name = "Bad value says which field is wrong"
@@ -379,7 +399,8 @@ def _grade_error_replies(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
     else:
         sent = f"{field} as {_FLIP_WORDS.get(ftype, 'the wrong type')}."
         if not p0_ok:
-            checks.append(_check("E1", g, name, "not_checked", sent, _came_back(p1), p0_reason))
+            checks.append(_check("E1", g, name, "not_checked", sent, _came_back(p1),
+                                 p0_reason("bad field")))
         elif not _ok(p1):
             checks.append(_check("E1", g, name, "not_checked", sent, _came_back(p1), NO_REPLY))
         else:
@@ -406,7 +427,8 @@ def _grade_error_replies(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
     else:
         sent = f"The same request without {field}."
         if not p0_ok:
-            checks.append(_check("E2", g, name, "not_checked", sent, _came_back(p2), p0_reason))
+            checks.append(_check("E2", g, name, "not_checked", sent, _came_back(p2),
+                                 p0_reason("missing field")))
         elif not _ok(p2):
             checks.append(_check("E2", g, name, "not_checked", sent, _came_back(p2), NO_REPLY))
         else:
@@ -657,6 +679,53 @@ def token_cost(observations: Dict[str, Any]) -> Optional[Dict[str, int]]:
     return {"avg_tokens": avg, "ratio": _round(avg / GOOD_ERROR_TOKENS)}
 
 
+PROBE_IDS = ("P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7")
+
+
+def _stand_in(probe: str) -> Dict[str, Any]:
+    """A plain reply used in place of a missing one, only to count which
+    checks the missing reply left unchecked. Never graded for real."""
+    if probe == "P0":
+        status, body = 200, "{}"
+    elif probe in ("P5", "P6", "P7"):
+        status, body = 404, ""
+    else:
+        status, body = 400, '{"error": "bad request"}'
+    return {"status": status, "headers": {}, "content_type": "application/json",
+            "body_text": body, "body_chars": len(body), "json": json.loads(body or "null"),
+            "error": None}
+
+
+def missing_replies(observations: Dict[str, Any],
+                    checks: List[Dict[str, Any]]) -> Optional[Dict[str, int]]:
+    """How many probes still got no reply after their retry, and how many
+    checks that left unchecked. None when every probe got a reply. Pure."""
+    missing = [p for p in PROBE_IDS
+               if observations.get(p) is not None and observations[p].get("error")]
+    if not missing:
+        return None
+    answered = dict(observations)
+    for p in missing:
+        answered[p] = _stand_in(p)
+    after = {c["id"]: c["status"] for c in grade_checks(answered)}
+    blocked = sum(1 for c in checks
+                  if c["status"] == "not_checked" and after.get(c["id"]) != "not_checked")
+    return {"missing_probes": len(missing), "unchecked": blocked}
+
+
+def incomplete_note(result: Dict[str, Any]) -> Optional[str]:
+    """The note shown under the score (and in the report) when some requests
+    got no reply. None for a complete run."""
+    if not result.get("incomplete"):
+        return None
+    n = result.get("unchecked_checks") or 0
+    if n:
+        word = "check" if n == 1 else "checks"
+        return (f"Some requests got no reply, so {n} {word} couldn't run. "
+                "The score may be too high. Run the check again.")
+    return "Some requests got no reply. The score may be too high. Run the check again."
+
+
 def build_result(observations: Dict[str, Any]) -> Dict[str, Any]:
     """The full UI/History payload from observations. Pure."""
     checks = grade_checks(observations)
@@ -667,7 +736,7 @@ def build_result(observations: Dict[str, Any]) -> Dict[str, Any]:
         rows.sort(key=lambda c: STATUS_ORDER[c["status"]])
         groups.append({"name": group, "checks": rows})
     p0 = observations.get("P0")
-    return {
+    result = {
         "endpoint": redact_url(observations.get("endpoint") or ""),
         "method": observations.get("method") or "GET",
         # Same shape as the other modes' login banner. Header names only.
@@ -683,3 +752,10 @@ def build_result(observations: Dict[str, Any]) -> Dict[str, Any]:
         "groups": groups,
         "tokens": token_cost(observations),
     }
+    gaps = missing_replies(observations, checks)
+    if gaps:
+        result["incomplete"] = True
+        result["missing_probes"] = gaps["missing_probes"]
+        result["unchecked_checks"] = gaps["unchecked"]
+        result["incomplete_note"] = incomplete_note(result)
+    return result

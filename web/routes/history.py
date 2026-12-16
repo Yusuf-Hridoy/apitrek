@@ -9,13 +9,14 @@ delete another visitor's sessions.
 import logging
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Literal
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
 from core.database import (
     delete_session,
@@ -121,6 +122,42 @@ def rerun_session(session_id: int, request: Request) -> Dict[str, Any]:
         "summary": _build_summary(results["results"]),
         "history_saved": history_saved,
     }
+
+
+class ClientResult(BaseModel):
+    """A result decided in the browser: the test never reached the server.
+
+    Only the outcome and its reason are kept. No request payload, headers or
+    body, so nothing here can trip the hosting firewall or store a secret.
+    """
+    test_case_id: str = Field(..., min_length=1, max_length=200)
+    outcome: Literal["skipped", "not_run"]
+    error_message: str = Field(default="", max_length=1000)
+
+
+@router.post("/history/sessions/{session_id}/results")
+def save_client_results(
+    session_id: int, results: List[ClientResult], request: Request
+) -> Dict[str, Any]:
+    """Save skipped and not-run results so a reload shows them, not "Pending"."""
+    if _owned_session(session_id, request) is None:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    rows = [
+        {
+            "test_case_id": r.test_case_id,
+            "passed": False,
+            "outcome": r.outcome,
+            "error_message": r.error_message or None,
+        }
+        for r in results
+    ]
+    try:
+        saved = save_execution_results(session_id, rows)
+    except Exception as e:
+        logger.warning("Failed to save client results for session %s: %s: %s",
+                       session_id, type(e).__name__, e)
+        raise HTTPException(status_code=500, detail="Results couldn't be saved to History.")
+    return {"saved": saved}
 
 
 @router.delete("/history/sessions/{session_id}", status_code=204)

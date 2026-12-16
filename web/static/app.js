@@ -187,17 +187,46 @@ document.addEventListener('DOMContentLoaded', () => {
         window.URL.revokeObjectURL(url);
     }
 
+    // Generated tests can hold attack text (e.g. "../../etc/passwd") that the
+    // hosting firewall blocks in a request body. Export bodies are sent as
+    // base64 of the UTF-8 JSON so the firewall can't read them; the server
+    // decodes {"data_b64": ...} back into the same request.
+    function encodeExportBody(body) {
+        const bytes = new TextEncoder().encode(JSON.stringify(body));
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        }
+        return JSON.stringify({ data_b64: btoa(binary) });
+    }
+
+    const FIREWALL_BLOCK_MESSAGE = "Apitrek's hosting firewall blocked this request because it contains test attack text. Try again, or remove that test.";
+
+    // A 403 that isn't JSON came from the hosting firewall, not from Apitrek.
+    function isFirewallBlock(res) {
+        const type = (res.headers.get('Content-Type') || '').toLowerCase();
+        return res.status === 403 && !type.includes('json');
+    }
+
+    // The message to show for a failed export response.
+    async function exportErrorMessage(res) {
+        if (isFirewallBlock(res)) return FIREWALL_BLOCK_MESSAGE;
+        const data = await res.json().catch(() => ({}));
+        return data.detail || `Export failed (${res.status})`;
+    }
+
     // POST JSON to an endpoint that returns a file, then download the response.
-    async function downloadFromApi(url, body, filename, successMsg) {
+    // `wrap` sends the body base64-wrapped (test exports only; their routes
+    // accept {"data_b64": ...}).
+    async function downloadFromApi(url, body, filename, successMsg, { wrap = false } = {}) {
         try {
             const res = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
+                body: wrap ? encodeExportBody(body) : JSON.stringify(body),
             });
             if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
-                showError(data.detail || `Export failed (${res.status})`);
+                showError(await exportErrorMessage(res));
                 return;
             }
             triggerDownload(await res.blob(), filename);
@@ -361,7 +390,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             lastResult = data;
             lastSessionId = data._session_id || null;
-            if (!lastSessionId) {
+            if (!lastSessionId || data.history_saved === false) {
                 // The tests are fine; only the history row is missing (the
                 // server logs why). Say so instead of failing silently.
                 showToast("This run couldn't be saved to History.", 'info');
@@ -567,7 +596,7 @@ document.addEventListener('DOMContentLoaded', () => {
             endpoint: document.getElementById('endpoint').value.trim(),
             method: document.getElementById('method').value,
             test_data: lastResult,
-        }, 'test_api.py', 'Pytest script exported.');
+        }, 'test_api.py', 'Pytest script exported.', { wrap: true });
     });
 
     const exportPostmanBtn = document.getElementById('exportPostmanBtn');
@@ -580,7 +609,7 @@ document.addEventListener('DOMContentLoaded', () => {
             endpoint: document.getElementById('endpoint').value.trim(),
             method: document.getElementById('method').value,
             test_data: lastResult,
-        }, 'collection.json', 'Postman collection exported.');
+        }, 'collection.json', 'Postman collection exported.', { wrap: true });
     });
 
     const cicdPreview = document.getElementById('cicdPreview');
@@ -620,7 +649,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const res = await fetch('/api/export/cicd', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
+                    body: encodeExportBody({
                         format: card.dataset.format,
                         endpoint,
                         method,
@@ -628,12 +657,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     }),
                 });
 
-                const data = await res.json().catch(() => ({}));
                 if (!res.ok) {
-                    showError(data.detail || `Export failed (${res.status})`);
+                    showError(await exportErrorMessage(res));
                     setCicdActionsEnabled(false);
                     return;
                 }
+                const data = await res.json().catch(() => ({}));
 
                 if (!data.yaml_content || !data.yaml_content.trim()) {
                     showError('Pipeline generation returned no content — please regenerate the test cases and try again.');
@@ -774,12 +803,16 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             headLine = `expected ${result.expected_status ?? '—'} &rarr; got ${result.actual_status ?? '—'}`;
         }
+        const outcome = outcomeOf(result);
+        // A not-run card never reached the API: no "expected → got" line,
+        // only the reason below.
+        const statusSpan = outcome === 'not_run' ? ''
+            : `<span class="outcome-status">${headLine}</span>`;
         let html = `<div class="outcome ${ui.stripClass}">
             <span class="outcome-verdict">${ui.verdict}</span>
-            <span class="outcome-status">${headLine}</span>
+            ${statusSpan}
         </div>`;
 
-        const outcome = outcomeOf(result);
         if (result.error_message) {
             // A refused/blocked/skipped request is neutral info, not a red failure.
             const neutral = outcome === 'not_run' || outcome === 'skipped';
@@ -804,8 +837,11 @@ document.addEventListener('DOMContentLoaded', () => {
             html += `<div class="detail-row login-blocked-note">Blocked by login before anything else was checked — see the banner above.</div>`;
         }
 
-        if (Array.isArray(result.assertion_results) && result.assertion_results.length) {
-            html += '<ul class="assertion-list">' + result.assertion_results.map((a) => {
+        // "Request sent" info lines contradict a not-run card; leave them out.
+        const lines = (result.assertion_results || [])
+            .filter((a) => !(outcome === 'not_run' && a.kind === 'info'));
+        if (lines.length) {
+            html += '<ul class="assertion-list">' + lines.map((a) => {
                 // Info lines (what was sent) are neutral notes, never checks.
                 if (a.kind === 'info') {
                     return `<li class="assertion-line assertion-line--info">` +
@@ -849,6 +885,7 @@ document.addEventListener('DOMContentLoaded', () => {
         badge.className = `status-badge ${ui.badgeClass}`;
         badge.textContent = ui.badge;
 
+        updateGroundBadge(entry, outcomeOf(result));
         entry.detailsEl.innerHTML = buildDetailsHtml(result, entry.data);
         entry.detailsEl.classList.remove('hidden');
         // Reveal the card body so the outcome is visible; auto-expand on
@@ -860,6 +897,32 @@ document.addEventListener('DOMContentLoaded', () => {
             entry.el.classList.add('open');
         }
         entry.runBtn.textContent = 'Re-run';
+    }
+
+    // "⚠ unverified" describes the AI's guess when it wrote the rule. Once a
+    // real check ran (passed or failed), the badge says so in a neutral style
+    // so it doesn't read as a contradiction of the run result. Text only; no
+    // logic changes.
+    const GROUND_CHECKED_HTML = "<p class=\"ev-detail\">The AI couldn't point to the exact field when it wrote this rule, but the run checked it against the real response.</p>";
+
+    function updateGroundBadge(entry, outcome) {
+        if (entry.category !== 'assertion' || entry.data.grounded === true) return;
+        const badge = entry.el.querySelector('.ground-badge');
+        const panel = entry.el.querySelector('.ground-evidence');
+        if (!badge || !panel) return;
+        const checked = outcome === 'passed' || outcome === 'failed';
+        if (badge.classList.contains('ground-checked') === checked) return;
+        badge.classList.toggle('ground-checked', checked);
+        badge.classList.toggle('ground-unverified', !checked);
+        panel.classList.toggle('is-neutral', checked);
+        panel.classList.toggle('is-warn', !checked);
+        badge.firstChild.textContent = checked ? 'checked on run ' : '⚠ unverified ';
+        // Re-render the popup on next open, with the matching text.
+        delete panel.dataset.rendered;
+        panel.innerHTML = '';
+        panel.classList.add('hidden');
+        badge.setAttribute('aria-expanded', 'false');
+        badge.querySelector('.ground-caret').textContent = '▾';
     }
 
     // A skipped case is never sent — not even to Apitrek's own run endpoint.
@@ -981,7 +1044,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (tally.needsReview) barHtml += `<span>⚠ ${tally.needsReview} Needs review</span>`;
         if (tally.notRun) barHtml += `<span>⊘ ${tally.notRun} Not run</span>`;
         if (tally.skipped) barHtml += `<span>⊘ ${tally.skipped} Skipped</span>`;
-        barHtml += `<span>📊 ${rate}%</span>` +
+        barHtml += `<span>📊 ${rate}% passed</span>` +
             `<span>⏱️ ${tally.totalDuration}ms</span>` +
             `<button type="button" class="summary-dismiss" aria-label="Dismiss">&times;</button>`;
         executionSummary.innerHTML = barHtml;
@@ -1031,15 +1094,51 @@ document.addEventListener('DOMContentLoaded', () => {
         if (unsavedResults) {
             showToast(`${unsavedResults} result(s) couldn't be saved to History — they will be missing after reload.`, 'error');
         }
+        if (!(await saveClientResults())) {
+            showToast("This run couldn't be saved to History.", 'info');
+        }
         // Red icon only when nothing passed; a mostly-green run stays neutral.
-        const decided = tally.passed + tally.failed;
         const toastType = tally.failed === 0 ? 'success' : (tally.passed > 0 ? 'info' : 'error');
-        showToast(
-            `Execution complete: ${tally.passed}/${decided} passed.`,
-            toastType
-        );
+        showToast(runCompleteMessage(tally), toastType);
         loadHistory();
     });
+
+    // "Run complete: 6 passed, 7 failed, 5 need review, 1 not run" — the
+    // same tally the summary bar shows, so the two never disagree.
+    function runCompleteMessage(tally) {
+        const parts = [`${tally.passed} passed`, `${tally.failed} failed`];
+        if (tally.needsReview) parts.push(`${tally.needsReview} need review`);
+        if (tally.notRun) parts.push(`${tally.notRun} not run`);
+        if (tally.skipped) parts.push(`${tally.skipped} skipped`);
+        return `Run complete: ${parts.join(', ')}`;
+    }
+
+    // Skipped and not-run results are decided in the browser, so the server
+    // never saw them. Save them in one call (outcome and reason only, no
+    // request data) so a History reload shows them instead of "Pending".
+    // Returns false only when a save was needed and failed.
+    async function saveClientResults() {
+        if (!lastSessionId) return true;
+        const results = caseCards
+            .filter((entry) => entry.execResult
+                && ['skipped', 'not_run'].includes(outcomeOf(entry.execResult)))
+            .map((entry) => ({
+                test_case_id: String(entry.data.id),
+                outcome: outcomeOf(entry.execResult),
+                error_message: entry.execResult.error_message || '',
+            }));
+        if (!results.length) return true;
+        try {
+            const res = await fetch(`/api/history/sessions/${lastSessionId}/results`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(results),
+            });
+            return res.ok;
+        } catch (err) {
+            return false;
+        }
+    }
 
     // --- Security scanning mode ---
     const modeFunctionalBtn = document.getElementById('modeFunctional');
@@ -1076,14 +1175,17 @@ document.addEventListener('DOMContentLoaded', () => {
         functional: {
             nav: 'modeFunctional', title: 'Functional Testing',
             subtitle: 'Generate and execute API test cases',
+            empty: 'Enter an endpoint and run to generate executable test cases here.',
         },
         security: {
             nav: 'modeSecurity', title: 'Security Scanning',
             subtitle: 'Scan for OWASP API Top 10 vulnerabilities',
+            empty: 'Enter an endpoint and run a scan to see findings here.',
         },
         agent: {
             nav: 'modeAgent', title: 'Agent Readiness',
             subtitle: 'Check if an AI agent could use this API without help',
+            empty: 'Enter an endpoint and run a check to see how an AI agent would do.',
         },
     };
     let currentMode = 'functional';
@@ -1098,6 +1200,8 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.classList.toggle('security-mode-active', mode === 'security');
         document.body.classList.toggle('agent-mode-active', mode === 'agent');
         modeSubtitle.textContent = MODE_META[mode].subtitle;
+        const emptyText = document.getElementById('emptyStateText');
+        if (emptyText) emptyText.textContent = MODE_META[mode].empty;
         securitySection.classList.toggle('hidden', mode !== 'security');
         agentSection.classList.toggle('hidden', mode !== 'agent');
         submitBtn.classList.toggle('hidden', mode !== 'functional');
@@ -1486,6 +1590,21 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // A scan error is shown in the Results panel only, not also in the
+    // top banner.
+    function showScanError(msg) {
+        if (securityScanLoading) securityScanLoading.classList.add('hidden');
+        if (securityScanError) {
+            securityScanError.textContent = msg;
+            securityScanError.classList.remove('hidden');
+            if (typeof securityScanError.scrollIntoView === 'function') {
+                securityScanError.scrollIntoView({ block: 'nearest' });
+            }
+        } else {
+            showError(msg);
+        }
+    }
+
     async function runSecurityScan(payload) {
         runScanBtn.disabled = true;
         runScanBtn.querySelector('.btn-text').textContent = 'Scanning...';
@@ -1509,13 +1628,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             const { data } = await readBody(res);
             if (!res.ok || !data) {
-                const msg = serverErrorMessage(res, data);
-                if (securityScanLoading) securityScanLoading.classList.add('hidden');
-                if (securityScanError) {
-                    securityScanError.textContent = msg;
-                    securityScanError.classList.remove('hidden');
-                }
-                showError(msg);
+                showScanError(serverErrorMessage(res, data));
                 return;
             }
             lastScan = data;
@@ -1525,13 +1638,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 'success'
             );
         } catch (err) {
-            const msg = NETWORK_FAILURE_MESSAGE;
-            if (securityScanLoading) securityScanLoading.classList.add('hidden');
-            if (securityScanError) {
-                securityScanError.textContent = msg;
-                securityScanError.classList.remove('hidden');
-            }
-            showError(msg);
+            showScanError(NETWORK_FAILURE_MESSAGE);
         } finally {
             runScanBtn.disabled = false;
             runScanBtn.querySelector('.btn-text').textContent = 'Run Security Scan';
@@ -1665,7 +1772,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                 </div>
                 ${tokenBox}
-            </div>`;
+            </div>
+            ${data.incomplete && data.incomplete_note
+                ? `<p class="agent-incomplete">${escapeHtml(data.incomplete_note)}</p>` : ''}`;
     }
 
     function cameBackText(cb) {
@@ -1757,6 +1866,20 @@ document.addEventListener('DOMContentLoaded', () => {
         return lines.join('\n');
     }
 
+    // An error replaces the old result in the Results panel. It is shown
+    // there only, not also in the top banner.
+    function showAgentError(msg) {
+        lastAgent = null;
+        showAgentPanel();
+        agentReport.classList.add('hidden');
+        agentLoading.classList.add('hidden');
+        agentError.textContent = msg;
+        agentError.classList.remove('hidden');
+        if (typeof agentError.scrollIntoView === 'function') {
+            agentError.scrollIntoView({ block: 'nearest' });
+        }
+    }
+
     async function runAgentCheck(payload) {
         runAgentBtn.disabled = true;
         runAgentBtn.querySelector('.btn-text').textContent = 'Checking…';
@@ -1774,11 +1897,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const { data } = await readBody(res);
             if (!res.ok || !data) {
                 // Apitrek's own failure: a friendly message, never a NOT READY.
-                const msg = serverErrorMessage(res, data);
-                agentLoading.classList.add('hidden');
-                agentError.textContent = msg;
-                agentError.classList.remove('hidden');
-                showError(msg);
+                showAgentError(serverErrorMessage(res, data));
                 return;
             }
             lastAgent = data;
@@ -1786,10 +1905,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showToast('Agent check complete.', 'success');
             loadHistory();
         } catch (err) {
-            agentLoading.classList.add('hidden');
-            agentError.textContent = NETWORK_FAILURE_MESSAGE;
-            agentError.classList.remove('hidden');
-            showError(NETWORK_FAILURE_MESSAGE);
+            showAgentError(NETWORK_FAILURE_MESSAGE);
         } finally {
             runAgentBtn.disabled = false;
             runAgentBtn.querySelector('.btn-text').textContent = 'Run Agent Check';
@@ -1801,7 +1917,7 @@ document.addEventListener('DOMContentLoaded', () => {
         hideError();
         const endpoint = document.getElementById('endpoint').value.trim();
         if (!endpoint) {
-            showError('Please enter an API endpoint to check.');
+            showAgentError('Please enter an API endpoint to check.');
             return;
         }
         const { headers, body } = getRequestExtras();
@@ -2092,6 +2208,17 @@ document.addEventListener('DOMContentLoaded', () => {
         agent: 'Run an agent check to see it here',
     };
 
+    // Saved times are UTC; show them in the browser's own time zone,
+    // e.g. "16 Dec, 16:40".
+    function formatHistoryTime(iso) {
+        if (!iso) return '';
+        const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
+        if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16).replace('T', ' ');
+        return d.toLocaleString(undefined, {
+            day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+        });
+    }
+
     function renderHistory() {
         Object.entries(HISTORY_COUNT_IDS).forEach(([mode, id]) => {
             const el = document.getElementById(id);
@@ -2115,8 +2242,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const mode = sessionMode(s);
             const item = document.createElement('div');
             item.className = 'history-item';
-            const date = (s.created_at || '').slice(0, 16).replace('T', ' ');
-            const execInfo = s.executed_count ? ` · ${s.passed_count}/${s.executed_count} passed` : '';
+            const date = formatHistoryTime(s.created_at);
+            // Same rule as the summary bar: each test's latest outcome counts.
+            const execInfo = s.executed_count ? ` · ${s.passed_count} passed` : '';
             // Rerun re-executes stored functional tests — not meaningful for scans or checks.
             const rerunBtn = mode !== 'functional'
                 ? ''
@@ -2178,14 +2306,15 @@ document.addEventListener('DOMContentLoaded', () => {
             if (tc.category === 'assertion') {
                 // Reverse of generate.py _cases_for_db: title=rule, description=category.
                 // ids are carried (not shown for assertions) so stored execution
-                // results can be matched back on restore. Assertions have no LLM
-                // id, so the DB row id is the only key available.
+                // results can be matched back on restore. Results are saved
+                // under the generated id (e.g. "TC-AST-01"), stored as case_ref;
+                // the DB row id stays as _dbId for legacy results keyed by it.
                 // Sessions saved before grounding evidence existed have no
                 // payload; those rows restore as unverified with no evidence,
                 // same as they showed before.
                 const stored = tc.payload || {};
                 result.assertions.push({
-                    id: String(tc.id),
+                    id: String(tc.case_ref || tc.id),
                     _dbId: String(tc.id),
                     category: tc.description || 'general',
                     rule: tc.title || '',
@@ -2752,7 +2881,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 e.stopPropagation();
                 const opening = panel.classList.contains('hidden');
                 if (opening && !panel.dataset.rendered) {
-                    panel.innerHTML = renderGroundingEvidence(a.grounding, grounded);
+                    panel.innerHTML = badge.classList.contains('ground-checked')
+                        ? GROUND_CHECKED_HTML
+                        : renderGroundingEvidence(a.grounding, grounded);
                     panel.dataset.rendered = '1';
                 }
                 panel.classList.toggle('hidden', !opening);

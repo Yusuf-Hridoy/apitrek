@@ -108,7 +108,8 @@ def test_e1_e2_not_checked_without_a_field():
 
 
 P0_REASON = ("Your normal request didn't work ({}), so we couldn't see how the API "
-             "handles a bad field. Fix the request and run again.")
+             "handles a {}. Fix the request and run again.")
+P0_WHAT = {"E1": "bad field", "E2": "missing field"}
 
 
 @pytest.mark.parametrize("p0_status", [403, 404])
@@ -118,14 +119,14 @@ def test_e1_e2_not_checked_when_normal_request_fails(p0_status):
     for cid in ("E1", "E2"):
         c = check(o_, cid)
         assert c["status"] == "not_checked"
-        assert c["problem"] == P0_REASON.format(p0_status)
+        assert c["problem"] == P0_REASON.format(p0_status, P0_WHAT[cid])
         assert c["fix"] is None
 
 
 def test_e1_e2_not_checked_when_normal_request_gets_no_reply():
     c = check(with_field(P0=FAIL, P1=o(400, {"error": "x"})), "E1")
     assert c["status"] == "not_checked"
-    assert c["problem"] == P0_REASON.format("no reply")
+    assert c["problem"] == P0_REASON.format("no reply", "bad field")
 
 
 def test_e1_e2_grading_unchanged_when_normal_request_works():

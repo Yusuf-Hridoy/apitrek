@@ -8,6 +8,7 @@ import re
 from datetime import date
 from typing import Any, Dict
 
+from core.agent_readiness import incomplete_note
 from core.database import redact_response_text, redact_url
 
 _ICONS = {"ready": "✓", "partly": "⚠", "not_ready": "✗", "not_checked": "–"}
@@ -34,6 +35,27 @@ def _came_back_line(came: Any) -> str:
     return "Came back: " + " · ".join(parts)
 
 
+def _login_line(auth: Any) -> str:
+    """The login banner as one line. Header names only, never values."""
+    if not isinstance(auth, dict) or not auth.get("state"):
+        return ""
+    status = auth.get("status")
+    status_text = status if status is not None else "no response"
+    names = ", ".join(str(n) for n in auth.get("credential_headers") or [])
+    state = auth["state"]
+    if state == "public":
+        text = "no login needed"
+    elif state == "authenticated":
+        text = f"your login works ({names}, values hidden)" if names else "your login works"
+    elif state == "rejected":
+        text = f"your token was rejected ({status_text})"
+    elif state == "required":
+        text = f"this endpoint needs a login ({status_text})"
+    else:
+        text = f"couldn't check login ({status_text})"
+    return f"Login: {text}"
+
+
 def generate_markdown_report(result: Dict[str, Any], endpoint: str = "") -> str:
     method = result.get("method") or "GET"
     url = redact_url(endpoint or result.get("endpoint") or "")
@@ -43,9 +65,15 @@ def generate_markdown_report(result: Dict[str, Any], endpoint: str = "") -> str:
         "# Agent readiness report",
         f"Endpoint: {method} {url}   ·   Date: {date.today().isoformat()}   ·   "
         f"Score: {score_text} — {result.get('label', '')}",
-        "",
-        "## Summary",
     ]
+    if result.get("requests_sent") is not None:
+        lines.append(f"Requests sent: {result['requests_sent']}")
+    login = _login_line(result.get("auth_check"))
+    if login:
+        lines.append(login)
+    if result.get("incomplete"):
+        lines.append(incomplete_note(result))
+    lines += ["", "## Summary"]
     counts = result.get("counts") or {}
     summary = (f"{counts.get('ready', 0)} ready · {counts.get('partly', 0)} partly · "
                f"{counts.get('not_ready', 0)} not ready · "

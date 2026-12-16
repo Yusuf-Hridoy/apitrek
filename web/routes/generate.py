@@ -264,6 +264,8 @@ def generate_tests(request: Request, response: Response, payload: GenerateReques
             session_id = None
         if session_id is not None:
             result["_session_id"] = session_id
+        else:
+            result["history_saved"] = False
     except Exception as e:
         # The browser still gets its tests; it just won't have a history row.
         # The exception type is logged so a cookie/storage failure is
@@ -271,5 +273,6 @@ def generate_tests(request: Request, response: Response, payload: GenerateReques
         logger.warning(
             "Failed to save session for %s: %s: %s", endpoint, type(e).__name__, e
         )
+        result["history_saved"] = False
 
     return result

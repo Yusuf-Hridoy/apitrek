@@ -95,8 +95,8 @@ def validate_public_url(url: str) -> None:
     for ip in ips:
         if _is_ip_blocked(ip):
             raise BlockedURLError(
-                f"Target resolves to a non-public address ({ip}); "
-                "blocked to prevent SSRF."
+                f"Apitrek can't check local or private addresses like {ip}. "
+                "Use a public URL."
             )
 
 

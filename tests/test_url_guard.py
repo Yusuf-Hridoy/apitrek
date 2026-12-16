@@ -24,19 +24,19 @@ def _patch_resolve(ips):
 
 
 def test_blocks_loopback_ipv4():
-    with pytest.raises(BlockedURLError, match="non-public address"):
+    with pytest.raises(BlockedURLError, match="local or private addresses"):
         validate_public_url("http://127.0.0.1/")
 
 
 def test_blocks_loopback_ipv6():
     with _patch_resolve(["::1"]):
-        with pytest.raises(BlockedURLError, match="non-public address"):
+        with pytest.raises(BlockedURLError, match="local or private addresses"):
             validate_public_url("http://[::1]/")
 
 
 def test_blocks_ipv4_mapped_ipv6_loopback():
     with _patch_resolve(["::ffff:127.0.0.1"]):
-        with pytest.raises(BlockedURLError, match="non-public address"):
+        with pytest.raises(BlockedURLError, match="local or private addresses"):
             validate_public_url("http://localhost/")
 
 
@@ -49,12 +49,12 @@ def test_allows_dns64_well_known_prefix():
 def test_blocks_dns64_embedded_loopback():
     # 64:ff9b::7f00:0001 embeds 127.0.0.1 — still loopback, must be blocked.
     with _patch_resolve(["64:ff9b::7f00:1"]):
-        with pytest.raises(BlockedURLError, match="non-public address"):
+        with pytest.raises(BlockedURLError, match="local or private addresses"):
             validate_public_url("http://httpbin.org/get")
 
 
 def test_blocks_metadata_endpoint():
-    with pytest.raises(BlockedURLError, match="non-public address"):
+    with pytest.raises(BlockedURLError, match="local or private addresses"):
         validate_public_url("http://169.254.169.254/latest/meta-data/")
 
 
@@ -65,13 +65,13 @@ def test_blocks_metadata_endpoint():
     "http://100.64.0.1/",
 ])
 def test_blocks_private_ranges(url):
-    with pytest.raises(BlockedURLError, match="non-public address"):
+    with pytest.raises(BlockedURLError, match="local or private addresses"):
         validate_public_url(url)
 
 
 def test_blocks_localhost_resolution():
     with _patch_resolve(["127.0.0.1"]):
-        with pytest.raises(BlockedURLError, match="non-public address"):
+        with pytest.raises(BlockedURLError, match="local or private addresses"):
             validate_public_url("http://localhost/")
 
 
@@ -92,7 +92,7 @@ def test_allows_public_url():
 
 def test_blocks_when_any_record_is_private():
     with _patch_resolve([PUBLIC_IP, "127.0.0.1"]):
-        with pytest.raises(BlockedURLError, match="non-public address"):
+        with pytest.raises(BlockedURLError, match="local or private addresses"):
             validate_public_url("http://example.com/")
 
 
@@ -125,7 +125,7 @@ def test_safe_request_blocks_redirect_to_private(mock_request):
     mock_request.return_value = public_resp
 
     with patch("core.url_guard._resolve_all_ips", side_effect=_resolve_by_host):
-        with pytest.raises(BlockedURLError, match="non-public address"):
+        with pytest.raises(BlockedURLError, match="local or private addresses"):
             safe_request("GET", "http://example.com/")
 
 

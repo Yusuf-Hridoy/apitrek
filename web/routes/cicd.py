@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from exports.cicd_generator import (
@@ -16,6 +16,7 @@ from exports.cicd_generator import (
     generate_gitlab_ci_yaml,
     generate_azure_pipelines_yaml,
 )
+from web.b64_body import parse_body
 
 router = APIRouter(tags=["cicd"])
 
@@ -80,9 +81,16 @@ async def list_cicd_formats() -> List[Dict[str, str]]:
     return FORMATS
 
 
-@router.post("/export/cicd", response_model=CicdExportResponse)
-async def export_cicd(payload: CicdExportRequest) -> CicdExportResponse:
+@router.post(
+    "/export/cicd",
+    response_model=CicdExportResponse,
+    # The body is a CicdExportRequest, sent raw or wrapped as {"data_b64": ...}.
+    openapi_extra={"requestBody": {"content": {"application/json": {
+        "schema": CicdExportRequest.model_json_schema()}}}},
+)
+async def export_cicd(request: Request) -> CicdExportResponse:
     """Generate a CI/CD pipeline config for the generated test cases."""
+    payload = await parse_body(request, CicdExportRequest)
     if not payload.endpoint or not payload.endpoint.strip():
         raise HTTPException(status_code=422, detail="Endpoint is required.")
 
