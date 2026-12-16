@@ -21,6 +21,8 @@ import requests
 from core.assertion_rules import (
     MULTI_CASE_STATUS_REASON,
     condition_skip_reason,
+    request_condition,
+    request_condition_reason,
     resolve_field_path,
     rule_checks_value,
     rule_field_and_value,
@@ -106,6 +108,12 @@ def _run_assertion_rule(
             return False, condition_skip_reason(condition["label"], status_code), False
         rule = condition["rest"]
         conditional = True
+    else:
+        # "When If-None-Match is supplied, ...": a request condition this run
+        # may not meet. Neither a pass nor a fail is earned (Needs Review).
+        req_condition = request_condition(rule)
+        if req_condition is not None:
+            return False, request_condition_reason(req_condition), False
 
     lowered = rule.lower()
 

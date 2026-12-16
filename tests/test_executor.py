@@ -1217,5 +1217,82 @@ def test_unquoted_name_is_only_read_after_a_condition():
     assert "not mechanically verifiable" in detail
 
 
+# --- leading request conditions ("When If-None-Match is supplied, ...") -----
+
+ETAG_RULE = (
+    "When If-None-Match is supplied and matches current ETag, server must "
+    "respond with 304 and no body."
+)
+ACCEPT_RULE = (
+    "When Accept header is unsupported (e.g., application/xml), server must "
+    "respond with 406 Not Acceptable."
+)
+
+
+@pytest.mark.parametrize("rule,condition", [
+    (ETAG_RULE, "If-None-Match is supplied and matches current ETag"),
+    (ACCEPT_RULE, "Accept header is unsupported (e.g., application/xml)"),
+])
+def test_request_condition_is_not_checked(rule, condition):
+    ok, detail, verifiable = _run_assertion_rule(rule, {"id": 1}, 200, {})
+    assert (ok, verifiable) == (False, False)
+    assert detail == (
+        f"Only applies when {condition}. Apitrek can't tell if this run met that, "
+        "so it wasn't checked."
+    )
+
+
+@pytest.mark.parametrize("status", [200, 404])
+def test_request_condition_is_not_checked_even_when_it_would_pass(status):
+    ok, detail, verifiable = _run_assertion_rule(
+        "If the user does not exist, the API must return 404", {}, status, {})
+    assert (ok, verifiable) == (False, False)
+    assert detail.startswith("Only applies when the user does not exist.")
+
+
+def test_request_condition_with_then():
+    ok, detail, verifiable = _run_assertion_rule(
+        "When the token is expired then the API must return 401", {}, 200, {})
+    assert verifiable is False
+    assert detail.startswith("Only applies when the token is expired.")
+
+
+def test_long_request_condition_is_trimmed():
+    rule = ("Whenever a request has an invalid body, in particular one missing "
+            "the required name field and several others, the API must return 400")
+    detail = _run_assertion_rule(rule, {}, 200, {})[1]
+    assert detail.startswith("Only applies when a request has an invalid body.")
+    long_rule = ("When the client sends a body whose nested address object omits "
+                 "the postal code and the country, the API must return 422")
+    condition = _run_assertion_rule(long_rule, {}, 200, {})[1].split(". Apitrek")[0]
+    assert condition.endswith("…")
+    assert len(condition) <= len("Only applies when ") + 61
+
+
+def test_status_condition_still_comes_first():
+    rule = "When 429 is returned, a 'Retry-After' header must be present"
+    assert _run_assertion_rule(rule, {}, 200, {})[1].startswith(
+        "Only applies when the reply is 429.")
+    assert _run_assertion_rule(rule, {}, 429, {"Retry-After": "5"})[::2] == (True, True)
+
+
+@pytest.mark.parametrize("rule,status,expected", [
+    ("Status code must be 200", 200, (True, "Expected HTTP 200, got 200", True)),
+    ("must return HTTP 200", 500, (False, "Expected HTTP 200, got 500", True)),
+    ("The API must return 404 when the user does not exist", 404,
+     (True, "Expected HTTP 404, got 404", True)),
+    ("args.num == 123", 200, (True, "field 'args.num' value matches", True)),
+])
+def test_rules_without_a_leading_request_condition_are_unchanged(rule, status, expected):
+    assert _run_assertion_rule(rule, {"args": {"num": 123}}, status, {}) == expected
+
+
+def test_request_condition_message_uses_only_the_rules_words():
+    rule = "When the Authorization header is a revoked token, the API must return 401"
+    detail = _run_assertion_rule(rule, {}, 200, {"Authorization": "Bearer SECRET-1"})[1]
+    assert "SECRET-1" not in detail
+    assert "Only applies when the Authorization header is a revoked token." in detail
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

@@ -487,3 +487,59 @@ def unquoted_named_target(rule: str) -> Optional[str]:
     if not match or match.group(1).lower() in _NOT_A_NAME:
         return None
     return match.group(1)
+
+
+# --- leading request conditions -----------------------------------------------
+
+# "When If-None-Match is supplied ..., server must respond with 304": the rule
+# only applies to a request that meets the condition, and an assertion card
+# runs the plain request, so the run can't show the condition held. Checked
+# after the status condition, so "When 429 is returned, ..." keeps its own
+# handling.
+_REQUEST_CONDITION_LEAD_RE = re.compile(r"^\s*(?:whenever|when|if|in case)\s+", re.IGNORECASE)
+_THEN_RE = re.compile(r"\bthen\b", re.IGNORECASE)
+_CONDITION_MESSAGE_LIMIT = 60
+
+
+def _top_level_break(text: str) -> Optional[Tuple[int, int]]:
+    """(start, end) of the first comma or "then" outside brackets, or None."""
+    depth = 0
+    for i, ch in enumerate(text):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(depth - 1, 0)
+        elif depth == 0:
+            if ch == ",":
+                return i, i + 1
+            match = _THEN_RE.match(text, i)
+            if match and (i == 0 or not text[i - 1].isalnum()):
+                return match.start(), match.end()
+    return None
+
+
+def request_condition(rule: str) -> Optional[str]:
+    """The leading request condition of a rule, as written, or None."""
+    text = str(rule)
+    lead = _REQUEST_CONDITION_LEAD_RE.match(text)
+    if not lead:
+        return None
+    rest = text[lead.end():]
+    split = _top_level_break(rest)
+    if split is None:
+        return None
+    condition = rest[: split[0]].strip()
+    if not condition or not rest[split[1]:].strip():
+        return None
+    return condition
+
+
+def request_condition_reason(condition: str) -> str:
+    text = " ".join(condition.split()).rstrip(" .")
+    if len(text) > _CONDITION_MESSAGE_LIMIT:
+        cut = text[:_CONDITION_MESSAGE_LIMIT].rsplit(" ", 1)[0]
+        text = cut.rstrip(" ,.;:") + "…"
+    return (
+        f"Only applies when {text}. Apitrek can't tell if this run met that, "
+        "so it wasn't checked."
+    )

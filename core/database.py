@@ -340,6 +340,37 @@ def save_session(
         return int(cursor.lastrowid)
 
 
+def _db_status(value: Any) -> Any:
+    """``expected_status`` as a value SQLite can store: an int as is, a list
+    of codes as JSON text ("[200, 429]"), a numeric string as its int, and
+    anything else as None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, (list, tuple)):
+        return json.dumps(list(value))
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
+def _db_text(value: Any) -> Optional[str]:
+    """A text column value: str or None as is, anything else as str()."""
+    return value if value is None or isinstance(value, str) else str(value)
+
+
+def _status_from_db(value: Any) -> Any:
+    """Undo ``_db_status``: JSON-list text back into the list of codes."""
+    if isinstance(value, str) and value.startswith("["):
+        try:
+            codes = json.loads(value)
+        except ValueError:
+            return None
+        return codes if isinstance(codes, list) else None
+    return value
+
+
 def save_test_cases(session_id: int, test_cases: List[Dict[str, Any]]) -> int:
     """
     Persist test cases for a session. Each dict may carry:
@@ -348,19 +379,23 @@ def save_test_cases(session_id: int, test_cases: List[Dict[str, Any]]) -> int:
 
     ``case_ref`` is the original LLM-assigned case id (e.g. "TC-POS-01"); it lets
     stored execution results be matched back to their cases on history reload.
+
+    Every column value is made storable first (see ``_db_status`` and
+    ``_db_text``): one odd value from the model, such as a list of expected
+    codes, must never fail the insert and drop the whole session.
     """
     rows = [
         (
             session_id,
-            tc.get("category"),
-            tc.get("title"),
-            tc.get("description"),
-            tc.get("expected_status"),
+            _db_text(tc.get("category")),
+            _db_text(tc.get("title")),
+            _db_text(tc.get("description")),
+            _db_status(tc.get("expected_status")),
             json.dumps(tc.get("assertions")) if tc.get("assertions") is not None else None,
             json.dumps(redact_payload(tc.get("payload"))) if tc.get("payload") is not None else None,
-            tc.get("owasp_category"),
-            tc.get("severity"),
-            tc.get("case_ref"),
+            _db_text(tc.get("owasp_category")),
+            _db_text(tc.get("severity")),
+            _db_text(tc.get("case_ref")),
         )
         for tc in test_cases
     ]
@@ -548,6 +583,7 @@ def get_session(
         case = dict(row)
         case["assertions"] = json.loads(case["assertions_json"]) if case.get("assertions_json") else []
         case["payload"] = json.loads(case["payload_json"]) if case.get("payload_json") else None
+        case["expected_status"] = _status_from_db(case.get("expected_status"))
         return case
 
     session["test_cases"] = [_decode_case(row) for row in test_cases]

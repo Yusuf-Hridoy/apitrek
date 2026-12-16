@@ -965,7 +965,9 @@ textarea {
     .scorecard { flex-direction: column; align-items: flex-start; }
 }
 
-.assertion-line { display: flex; gap: 8px; align-items: baseline; font-size: var(--fs-sm); }
+.assertion-line { display: flex; gap: 8px; align-items: baseline; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+/* Long URLs and encoded payloads break inside the card on phones. */
+.assertion-line > * { min-width: 0; }
 .assertion-line--verified   { color: var(--ok); }
 .assertion-line--unverified { color: var(--warn); }
 .assertion-line--failed     { color: var(--bad); }
