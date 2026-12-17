@@ -175,3 +175,43 @@ def test_case_rules_that_cant_be_judged_become_comments():
 def test_ci_yaml_still_loads():
     data = _test_data(CARD_NOT_VERIFIABLE[:5], ["Successful GET must return 200; auth failures must return 401"])
     yaml.safe_load(generate_github_actions_yaml(ENDPOINT, "GET", data))
+
+
+# --- absence rules in the exports --------------------------------------------------
+
+ABSENCE_RULES = [
+    "Must not expose a 'password' field",
+    "Response must not contain the 'password' field",
+    "Response should not include field 'secret'",
+    "The 'token' field must never be returned",
+    "No 'ssn' field in the response",
+]
+
+
+@pytest.mark.parametrize("rule", ABSENCE_RULES)
+@pytest.mark.parametrize("grounded", [True, False])
+def test_absence_rule_exports_as_not_in(rule, grounded):
+    key = re.search(r"'(\w+)'", rule).group(1)
+    data = _test_data([])
+    data["assertions"] = [{"rule": rule, "category": "security", "severity": "high",
+                           "grounded": grounded}]
+    script = generate_pytest_script(ENDPOINT, "GET", data)
+    funcs = _test_functions(script)
+    body = ast.unparse(next(f for n, f in funcs.items() if n.startswith("test_assertion_")))
+    assert f"assert '{key}' not in data" in body
+    assert "pytest.mark.skip" not in body
+    assert f"data['{key}']" not in body and f'data["{key}"]' not in body
+
+    collection = generate_postman_collection(ENDPOINT, "GET", data)
+    json.loads(collection)
+    assert f'to.not.have.property(\\"{key}\\")' in collection
+    assert f'to.have.property(\\"{key}\\")' not in collection
+
+
+def test_absent_field_in_the_sample_is_never_type_checked():
+    data = _test_data([])
+    data["sample_response"] = {"id": 1, "password": "x"}
+    data["positive_test_cases"][0]["expected"]["validation_rules"] = ["Must not expose a 'password' field"]
+    script = generate_pytest_script(ENDPOINT, "GET", data)
+    assert "assert 'password' not in data" in script
+    assert 'data["password"]' not in script

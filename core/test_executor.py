@@ -37,6 +37,7 @@ from core.assertion_rules import (
     rule_checks_value,
     rule_field_and_value,
     rule_implies_absence,
+    rule_negates_field_value,
     status_code_rule,
     status_condition,
     status_matches_condition,
@@ -261,7 +262,7 @@ def _check_rule_part(
     def _check_field(found: bool, value: Any, redact: bool = False):
         if wants_absent:
             if found:
-                return False, f"field '{target}' present, expected absent", True
+                return False, f"field '{target}' is present but must not be", True
             return True, f"field '{target}' absent", True
         if not found:
             if rule_checks_value(rule, expected_value):
@@ -281,6 +282,12 @@ def _check_rule_part(
                 f"got {_value_repr(value, redact)})"
             ), True
         detail = f"field '{target}' present"
+        # "'name' must not contain spaces": a negated value rule Apitrek
+        # can't check is never passed on presence alone.
+        if rule_negates_field_value(rule):
+            return False, (
+                f"Field '{target}' is there, but what this rule rules out wasn't checked."
+            ), False
         # A format rule is never passed on presence alone.
         fmt = format_rule(rule, _TYPE_WORDS)
         if fmt is not None:
@@ -290,7 +297,8 @@ def _check_rule_part(
                 ), False
             if isinstance(value, str) and fmt["pattern"].match(value):
                 return True, detail + f", {fmt['name']} format OK", True
-            return False, detail + f", not a valid {fmt['name']}", True
+            article = "an" if fmt["name"][0] in "aeiouAEIO" else "a"
+            return False, detail + f", not {article} {fmt['name']}", True
         sign = _SIGNED_INTEGER_RE.search(lowered)
         if sign:
             non_negative = sign.group(1).startswith("non")

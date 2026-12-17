@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from core.assertion_rules import rule_skip_reason
-from exports.assertion_translator import postman_assertions
+from exports.assertion_translator import absent_field, postman_assertions
 
 
 def _parse_url(url: str) -> Dict[str, Any]:
@@ -193,7 +193,10 @@ def _build_assertion_item(assertion: Dict[str, Any], endpoint: str, method: str,
         script_lines = [
             f'pm.test.skip({json.dumps(f"[NOT CHECKED] [{severity}] {category}: {rule} — {skip_reason}")}, function () {{}});',
         ]
-    elif assertion.get("grounded", True) and schema_sample and assertion_lines:
+    # An absence rule is checkable even though its field is, rightly, not in
+    # the sample response.
+    elif (assertion.get("grounded", True) or absent_field(rule)) and schema_sample \
+            and assertion_lines:
         script_lines = [
             f'pm.test({json.dumps(f"[{severity}] {category}: {rule}")}, function () {{',
         ]

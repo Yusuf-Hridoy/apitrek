@@ -18,7 +18,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.assertion_rules import rule_field_and_value, unwrap_field_path
+from core.assertion_rules import rule_field_and_value, rule_implies_absence, unwrap_field_path
 
 # path segments; each element is (key, is_list) so we can build correct accessors
 FieldPath = Tuple[Tuple[str, bool], ...]
@@ -115,6 +115,40 @@ def _match_rule(rule: str, fields: Dict[FieldPath, Any]) -> Optional[FieldPath]:
         if re.search(rf"\b{re.escape(leaf)}\b", low):
             return path
     return None
+
+
+def absent_field(rule: str) -> Optional[List[str]]:
+    """Path segments of a field the rule says must be ABSENT, or None.
+
+    Same reading as the live runner: "must not expose a 'password' field",
+    "'token' must never be returned", "No 'ssn' field". Header rules are left
+    to the normal path. Such a rule becomes a "not in" check, never a
+    presence or type assert.
+    """
+    if not rule_implies_absence(rule) or "header" in str(rule).lower():
+        return None
+    target, _value = rule_field_and_value(rule)
+    if not target:
+        return None
+    return (unwrap_field_path(target) or target).split(".")
+
+
+def _py_absent_check(segments: List[str], prefix: str) -> str:
+    expr = prefix
+    for seg in segments[:-1]:
+        expr = f"({expr}.get({seg!r}) if isinstance({expr}, dict) else None)"
+    if len(segments) == 1:
+        return f"assert {segments[-1]!r} not in {expr}"
+    return f"assert not isinstance({expr}, dict) or {segments[-1]!r} not in {expr}"
+
+
+def _js_absent_check(segments: List[str], prefix: str) -> str:
+    expr = prefix
+    for seg in segments[:-1]:
+        expr = f"(({expr}) || {{}})[{json.dumps(seg)}]"
+    if len(segments) > 1:
+        expr = f"(({expr}) || {{}})"
+    return f"pm.expect({expr}).to.not.have.property({json.dumps(segments[-1])});"
 
 
 # --- stability integration -------------------------------------------------
@@ -297,16 +331,24 @@ def pytest_assertions(response: Any, rules: List[str], stability: Optional[dict]
         prefix_acc = "data"
 
     used: set = set()
+    absent_top: set = set()
 
     def acc_for(path: FieldPath) -> str:
         return _accessor(path, prefix_acc)
 
     # 1) rule-guided refinement — only for real fields
     for rule in rules or []:
-        path = _match_rule(rule, fields)
         # Comments run to end-of-line only: collapse newlines so a multi-line
         # rule can't inject a line of code into the generated test function.
         rule_comment = str(rule).replace("\r", " ").replace("\n", " ")
+        absent = absent_field(rule)
+        if absent:
+            lines.append(f"{base}# Validation: {rule_comment}")
+            lines.append(f"{base}{_py_absent_check(absent, prefix_acc)}")
+            if len(absent) == 1:
+                absent_top.add(absent[0])
+            continue
+        path = _match_rule(rule, fields)
         if not path or path in used:
             lines.append(f"{base}# (no matching response field) {rule_comment}")
             continue
@@ -321,7 +363,7 @@ def pytest_assertions(response: Any, rules: List[str], stability: Optional[dict]
 
     # 2) schema baseline for top-level real fields not already covered
     for path, v in fields.items():
-        if len(path) != 1 or path in used:
+        if len(path) != 1 or path in used or path[0][0] in absent_top:
             continue
         t = _pytype(v)
         if t:
@@ -436,7 +478,14 @@ def postman_assertions(response: Any, rules: List[str], stability: Optional[dict
         return _js_accessor(path, prefix)
 
     used: set = set()
+    absent_top: set = set()
     for rule in rules or []:
+        absent = absent_field(rule)
+        if absent:
+            lines.append(f"{base}{_js_absent_check(absent, prefix)}")
+            if len(absent) == 1:
+                absent_top.add(absent[0])
+            continue
         path = _match_rule(rule, fields)
         if not path or path in used:
             continue
@@ -448,7 +497,7 @@ def postman_assertions(response: Any, rules: List[str], stability: Optional[dict
         _emit_js_guarded(lines, _js_guard_segments(path, prefix, info, stability), checks, base)
 
     for path, v in fields.items():
-        if len(path) != 1 or path in used:
+        if len(path) != 1 or path in used or path[0][0] in absent_top:
             continue
         t = _jstype(v)
         if t:

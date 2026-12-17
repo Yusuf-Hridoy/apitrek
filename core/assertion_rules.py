@@ -270,9 +270,66 @@ def rule_checks_value(rule: str, expected_value: Optional[str] = None) -> bool:
     return any(phrase in low for phrase in _VALUE_PHRASES)
 
 
+# "must not expose", "should not include", "must never be returned",
+# "doesn't contain": a negated verb that can mean "the field must be absent".
+_NEG_FIELD_VERB = (
+    r"(?:expose[sd]?|contain(?:s|ed)?|include[sd]?|return(?:s|ed)?|present|appear|exist|"
+    r"leak(?:s|ed)?|reveal(?:s|ed)?|send|sent)"
+)
+_NEGATED_FIELD_VERB_RE = re.compile(
+    r"(?:\b(?:must|should|shall|will|does|do|may|can)\s+(?:not|never)\s+(?:ever\s+)?|"
+    r"\b(?:mustn't|shouldn't|shan't|won't|doesn't|don't|cannot|can't)\s+|\bnever\s+)"
+    r"(?:be\s+)?" + _NEG_FIELD_VERB + r"\b",
+    re.IGNORECASE,
+)
+# Words that may follow "must never be returned" without changing what it
+# says about the field ("… in the response", "… to clients").
+_ABSENCE_FILLER = {
+    "in", "the", "a", "an", "any", "response", "responses", "body", "payload",
+    "json", "output", "reply", "to", "clients", "client", "callers", "caller",
+    "users", "user", "field", "key", "property", "at", "all", "ever", "api",
+    "from", "this", "endpoint",
+}
+
+
+def _negated_field_reading(rule: str) -> Optional[str]:
+    """How a negated field verb reads: "absent", "qualified" or None.
+
+    "Must not expose a 'password' field" and "'token' must never be returned"
+    are absence rules. When more than filler follows the verb and the field
+    comes before it ("'name' must not contain spaces", "'email' must not be
+    returned in plain text"), the rule is about the VALUE: "qualified".
+    """
+    text = str(rule)
+    match = _NEGATED_FIELD_VERB_RE.search(text)
+    if not match:
+        return None
+    target, _value = rule_field_and_value(text)
+    if not target:
+        return None
+    field_at = text.find(target)
+    if field_at == -1:
+        field_at = normalize_bracket_paths(text).find(target)
+    if field_at >= match.end():
+        return "absent"
+    rest = re.findall(r"[a-z]+", text[match.end():].lower())
+    if all(word in _ABSENCE_FILLER for word in rest):
+        return "absent"
+    return "qualified"
+
+
 def rule_implies_absence(rule: str) -> bool:
     """True when the rule wants the field/header to be ABSENT."""
-    return bool(_ABSENCE_RE.search(str(rule)))
+    reading = _negated_field_reading(rule)
+    if reading == "qualified":
+        return False
+    return reading == "absent" or bool(_ABSENCE_RE.search(str(rule)))
+
+
+def rule_negates_field_value(rule: str) -> bool:
+    """True for a negated rule about the field's VALUE that Apitrek can't
+    check ("'name' must not contain spaces"): never passed on presence."""
+    return _negated_field_reading(rule) == "qualified"
 
 
 def unwrap_field_path(dotted: str) -> Optional[str]:
@@ -751,6 +808,8 @@ def split_rule(rule: str) -> Optional[List[str]]:
 
 _FORMAT_WORD_RE = re.compile(r"\b(?:match(?:es|ing)?|pattern|regex|regexp|format(?:ted)?)\b", re.IGNORECASE)
 _VALID_RE = re.compile(r"\bvalid\b", re.IGNORECASE)
+# "ISO 8601", "ISO-8601", "ISO date", "ISO datetime" name a format on their own.
+_ISO_WORDING_RE = re.compile(r"\biso(?:[ -]?8601|\s+date(?:time)?)\b", re.IGNORECASE)
 _KNOWN_FORMATS = (
     ("email", re.compile(r"\be-?mail\b", re.IGNORECASE),
      re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")),
@@ -777,7 +836,7 @@ def format_rule(rule: str, type_words) -> Optional[Dict[str, Any]]:
     "valid integer" is a type rule, not a format rule.
     """
     text = _blank_spans(str(rule), [(m.start(), m.end()) for m in _QUOTED_RE.finditer(str(rule))])
-    has_format = bool(_FORMAT_WORD_RE.search(text))
+    has_format = bool(_FORMAT_WORD_RE.search(text) or _ISO_WORDING_RE.search(text))
     if not has_format and _VALID_RE.search(text):
         low = text.lower()
         has_format = not any(f"valid {word}" in low for word in type_words)

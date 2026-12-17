@@ -8,7 +8,7 @@ import re
 from typing import Any, Dict, List
 
 from core.assertion_rules import rule_skip_reason
-from exports.assertion_translator import pytest_assertions
+from exports.assertion_translator import absent_field, pytest_assertions
 
 
 def _py_str_literal(value: str) -> str:
@@ -221,7 +221,10 @@ def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, sta
                 f'    """{_safe_docstring(f"[{severity}] {category}: {rule}")}"""',
                 "    pass",
             ]
-        elif assertion.get("grounded", True) and _has_real_assert(assertion_lines):
+        # An absence rule ("must not expose 'password'") is checkable even
+        # though its field is, rightly, not in the sample response.
+        elif (assertion.get("grounded", True) or absent_field(rule)) \
+                and _has_real_assert(assertion_lines):
             test_lines = [
                 "",
                 f"def {name}():",

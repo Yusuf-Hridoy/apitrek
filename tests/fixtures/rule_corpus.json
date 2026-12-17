@@ -688,5 +688,239 @@
     "expected": "not_verifiable",
     "is_assertion_card": true,
     "note": "round 2: exactly-the-keys is not checked yet"
+  },
+  {
+    "rule": "Must not expose a 'password' field",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: absent field passes"
+  },
+  {
+    "rule": "Must not expose a 'password' field",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "password": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: present field fails"
+  },
+  {
+    "rule": "Response must not contain the 'password' field",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: absent field passes"
+  },
+  {
+    "rule": "Response must not contain the 'password' field",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "password": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: present field fails"
+  },
+  {
+    "rule": "The 'token' field must never be returned",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: absent field passes"
+  },
+  {
+    "rule": "The 'token' field must never be returned",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "token": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: present field fails"
+  },
+  {
+    "rule": "Response should not include field 'secret'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: absent field passes"
+  },
+  {
+    "rule": "Response should not include field 'secret'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "secret": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: present field fails"
+  },
+  {
+    "rule": "No 'ssn' field in the response",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: absent field passes"
+  },
+  {
+    "rule": "No 'ssn' field in the response",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "ssn": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: present field fails"
+  },
+  {
+    "rule": "'created' must be an ISO 8601 date",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "created": "2026-12-17"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: ISO wording checks the format"
+  },
+  {
+    "rule": "'created' must be an ISO 8601 date",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "created": "yesterday"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: ISO wording checks the format"
+  },
+  {
+    "rule": "'created' must be an ISO-8601 datetime",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "created": "2026-12-17"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: ISO wording checks the format"
+  },
+  {
+    "rule": "'created' must be an ISO-8601 datetime",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "created": "yesterday"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: ISO wording checks the format"
+  },
+  {
+    "rule": "'created' must use date format YYYY-MM-DD",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "created": "2026-12-17"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: ISO wording checks the format"
+  },
+  {
+    "rule": "'created' must use date format YYYY-MM-DD",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "created": "yesterday"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of 34b8c82: ISO wording checks the format"
+  },
+  {
+    "rule": "'name' must not contain spaces",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "bio": "hi",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "a negated rule about the field's value is not an absence check, and not passed on presence"
+  },
+  {
+    "rule": "'bio' should not include HTML tags",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "bio": "hi",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "a negated rule about the field's value is not an absence check, and not passed on presence"
+  },
+  {
+    "rule": "'email' must not be returned in plain text",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "bio": "hi",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "a negated rule about the field's value is not an absence check, and not passed on presence"
+  },
+  {
+    "rule": "The 'token' field must never be returned to clients",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "filler after the verb keeps it an absence rule"
   }
 ]
