@@ -7,6 +7,7 @@ import json
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+from core.assertion_rules import rule_skip_reason
 from exports.assertion_translator import postman_assertions
 
 
@@ -99,6 +100,18 @@ def _build_test_script(expected: Dict[str, Any], sample: Any, stability: Any = N
 
     validation_rules = expected.get("validation_rules")
     if validation_rules:
+        # A rule the live runner can't judge is a skipped test with the
+        # reason, never an assert.
+        checkable = []
+        for rule in validation_rules:
+            reason = rule_skip_reason(rule, assertion_card=False)
+            if reason:
+                lines.append(f'pm.test.skip({json.dumps(f"[NOT CHECKED] {rule} — {reason}")}, function () {{}});')
+                lines.append("")
+            else:
+                checkable.append(rule)
+        validation_rules = checkable
+    if validation_rules:
         assertion_lines = postman_assertions(sample, validation_rules, stability)
         if assertion_lines:
             lines.append(f'pm.test("Response schema is valid", function () {{')
@@ -169,12 +182,18 @@ def _build_assertion_item(assertion: Dict[str, Any], endpoint: str, method: str,
     category = assertion.get("category", "general")
     severity = assertion.get("severity", "medium")
 
+    skip_reason = rule_skip_reason(rule, assertion_card=True)
     assertion_lines = postman_assertions(sample, [rule], stability)
     # The translator's generic <500 fallback (emitted when the sample response
     # has no schema to check against) is the same fake-pass pattern as a
     # fabricated oneOf/200 — only real field checks count as groundable.
     schema_sample = isinstance(sample, (dict, list))
-    if assertion.get("grounded", True) and schema_sample and assertion_lines:
+    if skip_reason:
+        # Same verdict as the live runner: skipped with the reason.
+        script_lines = [
+            f'pm.test.skip({json.dumps(f"[NOT CHECKED] [{severity}] {category}: {rule} — {skip_reason}")}, function () {{}});',
+        ]
+    elif assertion.get("grounded", True) and schema_sample and assertion_lines:
         script_lines = [
             f'pm.test({json.dumps(f"[{severity}] {category}: {rule}")}, function () {{',
         ]

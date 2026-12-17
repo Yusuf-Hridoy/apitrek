@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any, Dict, List
 
+from core.assertion_rules import rule_skip_reason
 from exports.assertion_translator import pytest_assertions
 
 
@@ -21,6 +22,11 @@ def _safe_docstring(text: str) -> str:
     s = str(text).replace("\\", "\\\\").replace('"""', "'''").replace('"', "'")
     s = s.replace("\r", " ").replace("\n", " ").strip()
     return s
+
+
+def _one_line(text: Any) -> str:
+    """Text safe for a ``#`` comment: newlines can't start a line of code."""
+    return " ".join(str(text).split())
 
 
 def _sanitize_name(name: str) -> str:
@@ -86,7 +92,17 @@ def _build_assertions_for_case(case: Dict[str, Any], sample: Any, stability: Any
 
     validation_rules = expected.get("validation_rules")
     if validation_rules:
-        lines.extend(pytest_assertions(sample, validation_rules, stability))
+        # A rule the live runner can't judge (a condition, several cases, an
+        # unclear compound) is never turned into an assert here either.
+        checkable = []
+        for rule in validation_rules:
+            reason = rule_skip_reason(rule, assertion_card=False)
+            if reason:
+                lines.append(f"    # Not checked: {_one_line(reason)} Rule: {_one_line(rule)}")
+            else:
+                checkable.append(rule)
+        if checkable:
+            lines.extend(pytest_assertions(sample, checkable, stability))
     return lines
 
 
@@ -193,8 +209,19 @@ def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, sta
             name = f"{name}_{counter}"
         seen_names.add(name)
 
+        skip_reason = rule_skip_reason(rule, assertion_card=True)
         assertion_lines = pytest_assertions(sample, [rule], stability)
-        if assertion.get("grounded", True) and _has_real_assert(assertion_lines):
+        if skip_reason:
+            # Same verdict as the live runner: not checkable on the baseline
+            # request, so a skip with the reason, never a failing assert.
+            test_lines = [
+                "",
+                f"@pytest.mark.skip(reason={_py_str_literal(skip_reason)})",
+                f"def {name}():",
+                f'    """{_safe_docstring(f"[{severity}] {category}: {rule}")}"""',
+                "    pass",
+            ]
+        elif assertion.get("grounded", True) and _has_real_assert(assertion_lines):
             test_lines = [
                 "",
                 f"def {name}():",

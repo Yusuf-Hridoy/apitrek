@@ -1,0 +1,692 @@
+[
+  {
+    "rule": "Server should not return 429 unless more than 100 requests are made within a 10-second window.",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 4: unless condition; 100 is not a status code"
+  },
+  {
+    "rule": "Field 'email' must match standard email regex; 'id' must be a positive integer.",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 4: two parts, each keeps its field"
+  },
+  {
+    "rule": "Server must reject any request containing CRLF sequences in header values with HTTP 400.",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 4: needs a CRLF request"
+  },
+  {
+    "rule": "Response must not return 500",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 4: negation"
+  },
+  {
+    "rule": "Response must not return 500",
+    "status": 500,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "fail",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "Must return 400 for invalid IDs",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 4: needs an invalid-ID request"
+  },
+  {
+    "rule": "Requests with a missing token must return 401",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 4: needs a no-token request"
+  },
+  {
+    "rule": "Field 'email' must match standard email regex",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "Field 'email' must match standard email regex",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "email": "not-an-email"
+    },
+    "expected": "fail",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "must never return 5xx",
+    "status": 503,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "fail",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "must never return 5xx",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "The API shouldn't return 404 for an existing user",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "Must return 400 for invalid IDs",
+    "status": 400,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "negative test case sends its own bad request"
+  },
+  {
+    "rule": "Must return 400 for invalid IDs",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "fail",
+    "is_assertion_card": false
+  },
+  {
+    "rule": "Requests with a missing token must return 401",
+    "status": 401,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": false
+  },
+  {
+    "rule": "The API must return 404 when the user does not exist",
+    "status": 404,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "round 3: trailing condition describes the case"
+  },
+  {
+    "rule": "The API must return 404 when the user does not exist",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "assertion card: expects an error"
+  },
+  {
+    "rule": "Only if the user is an admin, return 200",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "'email' must be present as long as the user has verified it",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "Every field must be returned, except 'password' when the caller is not the owner",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "The server, when the token is expired, must return 401",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "If the user does not exist, the API must return 404",
+    "status": 404,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": false,
+    "note": "round 3"
+  },
+  {
+    "rule": "When If-None-Match is supplied and matches current ETag, server must respond with 304 and no body.",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 3 live"
+  },
+  {
+    "rule": "When Accept header is unsupported (e.g., application/xml), server must respond with 406 Not Acceptable.",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 3 live"
+  },
+  {
+    "rule": "When rate limiting is applied, the response must include a 'Retry-After' header",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 2/3 live"
+  },
+  {
+    "rule": "When 429 is returned, a 'Retry-After' header must be present with a positive integer value.",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 2 live"
+  },
+  {
+    "rule": "When 429 is returned, a 'Retry-After' header must be present with a positive integer value.",
+    "status": 429,
+    "headers": {
+      "Retry-After": "30"
+    },
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "When 429 is returned, a 'Retry-After' header must be present with a positive integer value.",
+    "status": 429,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "fail",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "On 401 or 403, a WWW-Authenticate header must be present",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "For 4xx responses, the body must contain an error field",
+    "status": 404,
+    "headers": {},
+    "body": {
+      "error": "x"
+    },
+    "expected": "pass",
+    "is_assertion_card": false
+  },
+  {
+    "rule": "'id' must be a positive integer; 'email' must be an integer",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "fail",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "'id' must be an integer and 'name' must be a string",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "name": "x"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "'id' and 'email' must be integers",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "two fields, one unclear check"
+  },
+  {
+    "rule": "Successful GET must return 200; auth failures must return 401/403",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "multi-case"
+  },
+  {
+    "rule": "Status code must be 200",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "Status code must be 200",
+    "status": 404,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "fail",
+    "is_assertion_card": false
+  },
+  {
+    "rule": "must return HTTP 200",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "status must be 200 or 201",
+    "status": 201,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "Response time must be under 300 ms",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "latency rule"
+  },
+  {
+    "rule": "The API must allow more than 100 requests within a 10-second window",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "100 and 10 are not status codes; no field to check"
+  },
+  {
+    "rule": "'uuid' must be a valid UUID",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "uuid": "123e4567-e89b-12d3-a456-426614174000"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "'uuid' must be a valid UUID",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "uuid": "abc"
+    },
+    "expected": "fail",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "'phone' must match E.164 format",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "phone": "+15551234567"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "'website' must be a valid URL",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "website": "https://hildegard.org"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "'created_at' must be an ISO 8601 date",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "created_at": "2026-12-16T10:00:00Z"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "'id' must be a positive integer",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 0
+    },
+    "expected": "fail",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "'id' must be a positive integer",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": true
+    },
+    "expected": "fail",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "'count' must be a non-negative integer",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "count": 0
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "args.num == 123",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "num": "123"
+      },
+      "headers": {
+        "User-Agent": "python-requests/2.31.0"
+      },
+      "url": "https://httpbin.org/get?num=123"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "args.num == 999",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "num": "123"
+      },
+      "headers": {
+        "User-Agent": "python-requests/2.31.0"
+      },
+      "url": "https://httpbin.org/get?num=123"
+    },
+    "expected": "fail",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "headers['User-Agent'] equals 'python-requests/2.31.0'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "num": "123"
+      },
+      "headers": {
+        "User-Agent": "python-requests/2.31.0"
+      },
+      "url": "https://httpbin.org/get?num=123"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "response.url equals 'https://httpbin.org/get?num=123'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "num": "123"
+      },
+      "headers": {
+        "User-Agent": "python-requests/2.31.0"
+      },
+      "url": "https://httpbin.org/get?num=123"
+    },
+    "expected": "pass",
+    "is_assertion_card": true
+  },
+  {
+    "rule": "Response must contain exactly the keys: id, name, username, email",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "Sincere@april.biz",
+      "name": "Leanne Graham",
+      "username": "Bret"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 2: exactly-the-keys is not checked yet"
+  }
+]

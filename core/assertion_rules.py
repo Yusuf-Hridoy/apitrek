@@ -355,21 +355,39 @@ def values_equal(actual: Any, expected: Any) -> bool:
 
 # --- status-code rules --------------------------------------------------------
 
-# A rule is about the status code when it says so ("status code"), names an
-# HTTP code ("must return HTTP 200"), or describes what the API returns
-# ("returns 404", "responds with 201"). URLs are removed first so a port or a
-# path segment is never read as a status code.
-_STATUS_SIGNAL_RES = (
-    re.compile(r"\bstatus(?:[ _-]?code)?\b", re.IGNORECASE),
-    re.compile(r"\bHTTP[\s/]*\d{3}\b", re.IGNORECASE),
-    re.compile(
-        r"\breturn(?:s|ed|ing)?\s+(?:a|an|the)?\s*(?:HTTP\s+)?\d{3}\b", re.IGNORECASE
-    ),
-    re.compile(
-        r"\brespond(?:s|ed|ing)?\s+with\s+(?:a|an|the)?\s*(?:HTTP\s+)?\d{3}\b",
-        re.IGNORECASE,
-    ),
+# A number is a status code only when it sits next to a status word
+# ("returns 404", "status must be 200 or 201", "HTTP 500", "code 401") or is
+# written with its reason phrase ("404 Not Found"). "more than 100 requests",
+# "a 10-second window" and "under 300 ms" are never status codes. URLs are
+# removed first so a port or a path segment is never read as a status code.
+_CODE = r"(?:[1-5]\d{2}|[1-5]xx)\b"
+_CODE_LIST = (
+    r"(?P<codes>" + _CODE + r"(?:\s*(?:,|/|\bor\b|\band\b|\bnor\b)\s*(?:HTTP\s+)?"
+    + _CODE + r")*)"
 )
+_STATUS_WORD = (
+    r"\b(?:return(?:s|ed|ing)?|respond(?:s|ed|ing)?\s+with|responses?\s+(?:is|of)|"
+    r"status(?:[ _-]?codes?)?|http|codes?|repl(?:y|ies)\s+(?:is|with|of))"
+)
+_STATUS_FILLER = (
+    r"(?:\s*(?:[=:]+|\b(?:is|are|be|must|should|shall|will|of|with|a|an|the|one|"
+    r"either|equal|equals|to|http|status|code|exactly|always|only)\b))*"
+)
+_STATUS_PHRASE_RE = re.compile(
+    _STATUS_WORD + _STATUS_FILLER + r"\s*" + _CODE_LIST, re.IGNORECASE
+)
+_REASON_PHRASES = (
+    "OK", "Created", "Accepted", "No Content", "Moved Permanently", "Found",
+    "Not Modified", "Bad Request", "Unauthorized", "Forbidden", "Not Found",
+    "Method Not Allowed", "Not Acceptable", "Conflict", "Gone",
+    "Payload Too Large", "Unsupported Media Type", "Unprocessable Entity",
+    "Unprocessable Content", "Too Many Requests", "Internal Server Error",
+    "Not Implemented", "Bad Gateway", "Service Unavailable", "Gateway Timeout",
+)
+_REASON_RE = re.compile(
+    r"\b(?P<codes>[1-5]\d{2})\s+(?:" + "|".join(re.escape(p) for p in _REASON_PHRASES) + r")\b"
+)
+_CODE_TOKEN_IN_LIST_RE = re.compile(r"\b([1-5](?:\d{2}|xx))\b", re.IGNORECASE)
 
 # Words that mean the rule covers more than one situation at once.
 _CONDITION_RE = re.compile(
@@ -378,7 +396,15 @@ _CONDITION_RE = re.compile(
     re.IGNORECASE,
 )
 
-_STATUS_CODE_RE = re.compile(r"\b([1-5]\d{2})\b")
+# "must not return 500", "should never respond with 5xx", "shouldn't return 429".
+_NEGATION = (
+    r"(?:\b(?:must|should|shall|will|does|do|can|may)\s+(?:not|never)|\b(?:mustn't|"
+    r"shouldn't|shan't|won't|doesn't|don't|cannot|can't)|\bnever)"
+)
+_NEGATED_STATUS_RE = re.compile(
+    _NEGATION + r"\s+(?:ever\s+|be\s+)?" + _STATUS_WORD + _STATUS_FILLER + r"\s*" + _CODE_LIST,
+    re.IGNORECASE,
+)
 
 MULTI_CASE_STATUS_REASON = (
     "This rule describes different results for different cases, "
@@ -386,28 +412,73 @@ MULTI_CASE_STATUS_REASON = (
 )
 
 
+def _code_value(token: str) -> Any:
+    token = token.lower()
+    return token if token.endswith("xx") else int(token)
+
+
+def _status_codes(text: str, pattern) -> List[Any]:
+    codes: List[Any] = []
+    for match in pattern.finditer(text):
+        for token in _CODE_TOKEN_IN_LIST_RE.findall(match.group("codes")):
+            code = _code_value(token)
+            if code not in codes:
+                codes.append(code)
+    return codes
+
+
 def status_code_rule(rule: str) -> Optional[Dict[str, Any]]:
     """Read a rule as a status-code expectation, or return None.
 
-    Returns ``{"codes": [...], "multi_case": bool}``. ``multi_case`` is True
-    when the rule lists several codes for different situations ("200 on
-    success; 401 on auth failure") — one run can't decide such a rule, so the
-    caller must treat it as needs-review rather than pass or fail. Several
-    codes offered as alternatives ("200 or 201") are not multi-case: any of
-    them is a pass.
+    Returns ``{"codes": [...], "multi_case": bool}``. A code is an int, or a
+    class such as ``"5xx"``. ``multi_case`` is True when the rule lists
+    several codes for different situations ("200 on success; 401 on auth
+    failure") — one run can't decide such a rule, so the caller must treat
+    it as needs-review rather than pass or fail. Several codes offered as
+    alternatives ("200 or 201") are not multi-case: any of them is a pass.
     """
     text = _blank_pattern(str(rule), _URL_RE)
-    if not any(signal.search(text) for signal in _STATUS_SIGNAL_RES):
-        return None
-    codes = []
-    for found in _STATUS_CODE_RE.findall(text):
-        code = int(found)
+    codes = _status_codes(text, _STATUS_PHRASE_RE)
+    for code in _status_codes(text, _REASON_RE):
         if code not in codes:
             codes.append(code)
     if not codes:
         return None
     multi_case = len(codes) > 1 and bool(";" in text or _CONDITION_RE.search(text))
     return {"codes": codes, "multi_case": multi_case}
+
+
+def negated_status_codes(rule: str) -> Optional[List[Any]]:
+    """Codes a rule says must NOT come back ("must not return 500"), or None."""
+    text = _blank_pattern(str(rule), _URL_RE)
+    codes = _status_codes(text, _NEGATED_STATUS_RE)
+    return codes or None
+
+
+def status_matches(status: Any, codes: List[Any]) -> bool:
+    """True when ``status`` is one of ``codes`` (ints, or classes like "4xx")."""
+    for code in codes:
+        if isinstance(code, str) and code.endswith("xx"):
+            text = str(status)
+            if len(text) == 3 and text[0] == code[0]:
+                return True
+        elif status == code:
+            return True
+    return False
+
+
+def codes_text(codes: List[Any]) -> str:
+    return " or ".join(str(c) for c in codes)
+
+
+def is_error_code(code: Any) -> bool:
+    return str(code)[0] in "45"
+
+
+ERROR_CODE_ON_CARD_REASON = (
+    "This rule is about a request the normal run didn't send (it expects {codes}). "
+    "Run a test that sends that request to check it."
+)
 
 
 # --- leading status conditions -----------------------------------------------
@@ -543,3 +614,209 @@ def request_condition_reason(condition: str) -> str:
         f"Only applies when {text}. Apitrek can't tell if this run met that, "
         "so it wasn't checked."
     )
+
+
+# --- conditions anywhere in the rule ------------------------------------------
+
+# "unless …", "except …", "only if …", "provided that …", "as long as …" make
+# a rule conditional wherever they appear. A mid-sentence "when …" / "if …"
+# counts only BEFORE the verdict ("Server, when the token is expired, must
+# return 401"); after it, it just describes the case ("must return 404 when
+# the user does not exist") and the status is still checked.
+_ANYWHERE_CONDITION_RE = re.compile(
+    r"\b(?P<kw>unless|except(?:\s+(?:when|if|for))?|only\s+if|only\s+when|provided\s+that|"
+    r"as\s+long\s+as)\b\s*(?P<clause>[^,;]*)",
+    re.IGNORECASE,
+)
+_VERDICT_RE = re.compile(
+    r"\b(?:must|should|shall|needs?\s+to|ha(?:s|ve)\s+to|(?:is|are)\s+required\s+to|"
+    r"will|cannot|can't|returns?|responds?|rejects?)\b",
+    re.IGNORECASE,
+)
+_MID_CONDITION_RE = re.compile(r"\b(?:when(?:ever)?|if)\s+(?P<clause>[^,;]*)", re.IGNORECASE)
+
+
+def _trim_clause(text: str) -> str:
+    text = " ".join(str(text).split()).rstrip(" .,;:")
+    if len(text) > _CONDITION_MESSAGE_LIMIT:
+        cut = text[:_CONDITION_MESSAGE_LIMIT].rsplit(" ", 1)[0]
+        text = cut.rstrip(" ,.;:") + "…"
+    return text
+
+
+def _conditional_reason(lead: str, clause: str) -> str:
+    return (
+        f"Only applies {lead} {_trim_clause(clause)}. Apitrek can't tell if this run "
+        "met that, so it wasn't checked."
+    )
+
+
+def inline_condition_reason(rule: str) -> Optional[str]:
+    """Not-verifiable reason for a condition anywhere in the rule, or None."""
+    text = _blank_pattern(str(rule), _URL_RE)
+    match = _ANYWHERE_CONDITION_RE.search(text)
+    if match and match.group("clause").strip():
+        kw = " ".join(match.group("kw").lower().split())
+        lead = {"only if": "when", "only when": "when", "provided that": "when",
+                "as long as": "when"}.get(kw, kw)
+        return _conditional_reason(lead, match.group("clause"))
+    verdict = _VERDICT_RE.search(text)
+    if verdict:
+        for cond in _MID_CONDITION_RE.finditer(text, 0, verdict.start()):
+            if cond.start() > 0 and cond.group("clause").strip():
+                clause = cond.group("clause")
+                stop = _VERDICT_RE.search(clause)
+                if stop:
+                    clause = clause[: stop.start()]
+                if clause.strip():
+                    return _conditional_reason("when", clause)
+    return None
+
+
+# --- rules with several checks --------------------------------------------------
+
+AMBIGUOUS_COMPOUND_REASON = (
+    "This rule checks more than one field, and it isn't clear which check "
+    "belongs to which field, so it wasn't checked."
+)
+
+_AND_RE = re.compile(r"\s+and\s+", re.IGNORECASE)
+_CLAUSE_VERB_RE = re.compile(r"\b(?:must|should|is|are|be|has|have|contains?|equals?)\b", re.IGNORECASE)
+
+
+def _split_top_level(text: str, sep: str) -> List[str]:
+    """Split on ``sep`` outside quotes and brackets."""
+    parts, depth, quote, current = [], 0, None, []
+    for ch in text:
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(depth - 1, 0)
+        elif ch == sep and depth == 0:
+            parts.append("".join(current))
+            current = []
+            continue
+        current.append(ch)
+    parts.append("".join(current))
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _field_tokens(part: str) -> List[str]:
+    """Quoted names that read as fields (not the expected value)."""
+    equality = _equality_span(part)
+    names = []
+    for match in _QUOTED_RE.finditer(part):
+        if equality and match.start() >= equality[1]:
+            continue
+        token = match.group(1).strip()
+        if _IDENTIFIER_RE.match(token) and not _is_not_a_field(token) and token not in names:
+            names.append(token)
+    return names
+
+
+def _split_on_and(part: str) -> Optional[List[str]]:
+    """Split "'a' must be X and 'b' must be Y" into its two checks, or None."""
+    for match in _AND_RE.finditer(part):
+        left, right = part[: match.start()], part[match.end():]
+        if (_QUOTED_RE.search(left) and _QUOTED_RE.search(right)
+                and _CLAUSE_VERB_RE.search(left) and _CLAUSE_VERB_RE.search(right)
+                and _field_tokens(left) and _field_tokens(right)):
+            return [left.strip(), right.strip()]
+    return None
+
+
+def split_rule(rule: str) -> Optional[List[str]]:
+    """The separate checks in a rule, or None when they can't be told apart.
+
+    Parts are split on ";" and then on " and " between two quoted fields
+    that each carry their own check. A part that still names two different
+    fields is ambiguous: no part's check is ever applied to another field.
+    """
+    out: List[str] = []
+    for part in _split_top_level(str(rule), ";"):
+        pieces = _split_on_and(part) or [part]
+        for piece in pieces:
+            if len(_field_tokens(piece)) > 1:
+                return None
+            out.append(piece)
+    return out or [str(rule)]
+
+
+# --- format rules -------------------------------------------------------------
+
+_FORMAT_WORD_RE = re.compile(r"\b(?:match(?:es|ing)?|pattern|regex|regexp|format(?:ted)?)\b", re.IGNORECASE)
+_VALID_RE = re.compile(r"\bvalid\b", re.IGNORECASE)
+_KNOWN_FORMATS = (
+    ("email", re.compile(r"\be-?mail\b", re.IGNORECASE),
+     re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")),
+    ("UUID", re.compile(r"\b(?:uuid|guid)\b", re.IGNORECASE),
+     re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")),
+    ("URL", re.compile(r"\b(?:url|uri)\b", re.IGNORECASE),
+     re.compile(r"^https?://\S+$", re.IGNORECASE)),
+    ("ISO date", re.compile(r"\b(?:iso(?:[ -]?8601)?|date(?:time)?|timestamp)\b", re.IGNORECASE),
+     re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$")),
+)
+_FORMAT_NAME_RE = re.compile(
+    r"(?:match(?:es|ing)?|be|in|follows?|use)\s+(?:the\s+|a\s+|an\s+|standard\s+|valid\s+)*"
+    r"(?P<name>[^,;()'\"]+?)\s+(?:format|pattern|regex|regexp)\b",
+    re.IGNORECASE,
+)
+_VALID_NAME_RE = re.compile(r"\bvalid\s+(?P<name>[A-Za-z][\w.+-]*(?:\s+address)?)", re.IGNORECASE)
+
+
+def format_rule(rule: str, type_words) -> Optional[Dict[str, Any]]:
+    """The format a rule asks for, or None when it asks for none.
+
+    Returns ``{"name": "email", "pattern": compiled}`` for a known format and
+    ``{"name": "E.164", "pattern": None}`` for one Apitrek can't check.
+    "valid integer" is a type rule, not a format rule.
+    """
+    text = _blank_spans(str(rule), [(m.start(), m.end()) for m in _QUOTED_RE.finditer(str(rule))])
+    has_format = bool(_FORMAT_WORD_RE.search(text))
+    if not has_format and _VALID_RE.search(text):
+        low = text.lower()
+        has_format = not any(f"valid {word}" in low for word in type_words)
+    if not has_format:
+        return None
+    for name, finder, pattern in _KNOWN_FORMATS:
+        if finder.search(text):
+            return {"name": name, "pattern": pattern}
+    named = _FORMAT_NAME_RE.search(text) or _VALID_NAME_RE.search(text)
+    name = " ".join(named.group("name").split()) if named else "expected"
+    return {"name": name, "pattern": None}
+
+
+# --- export skip reasons ------------------------------------------------------
+
+def rule_skip_reason(rule: str, assertion_card: bool) -> Optional[str]:
+    """Why an exported test must skip this rule instead of asserting it.
+
+    Mirrors the live runner's not-verifiable cases that need no response:
+    a status or request condition, a condition anywhere, a rule describing
+    several cases, an unclear compound rule and, on an assertion card, a
+    rule that expects an error status the baseline request never provokes.
+    """
+    text = str(rule)
+    condition = status_condition(text)
+    if condition is not None:
+        return f"Only applies when the reply is {condition['label']}."
+    req = request_condition(text)
+    if req is not None:
+        return request_condition_reason(req)
+    reason = inline_condition_reason(text)
+    if reason:
+        return reason
+    parsed = status_code_rule(text)
+    if parsed and parsed["multi_case"]:
+        return MULTI_CASE_STATUS_REASON
+    if split_rule(text) is None:
+        return AMBIGUOUS_COMPOUND_REASON
+    if assertion_card and negated_status_codes(text) is None and parsed \
+            and all(is_error_code(c) for c in parsed["codes"]):
+        return ERROR_CODE_ON_CARD_REASON.format(codes=codes_text(parsed["codes"]))
+    return None

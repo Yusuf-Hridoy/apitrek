@@ -875,12 +875,12 @@ def test_status_rule_without_the_word_status():
 
 
 def test_abbreviation_is_not_treated_as_a_field():
-    """The field is 'origin', never 'e.g'."""
+    """The field is 'origin', never 'e.g'. An IPv4 pattern isn't one Apitrek
+    checks, so the rule is not passed on the field's presence alone."""
     rule = "The 'origin' field must match IPv4 address pattern (e.g., 1.2.3.4)"
-    ok, detail, _ = _run_assertion_rule(rule, {"origin": "1.2.3.4"}, 200)
-    assert ok is True
-    assert "'origin'" in detail
-    assert "e.g" not in detail
+    ok, detail, verifiable = _run_assertion_rule(rule, {"origin": "1.2.3.4"}, 200)
+    assert (ok, verifiable) == (False, False)
+    assert detail == "Field 'origin' is there, but its IPv4 address format wasn't checked."
 
 
 def test_real_value_mismatch_still_fails():

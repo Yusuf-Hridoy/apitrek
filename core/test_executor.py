@@ -13,14 +13,24 @@ cannot verify mechanically is not a pass; and a request the HTTP client or the
 SSRF guard refused is "not run", not a failure of the API.
 """
 import copy
+import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
 from core.assertion_rules import (
+    AMBIGUOUS_COMPOUND_REASON,
+    ERROR_CODE_ON_CARD_REASON,
     MULTI_CASE_STATUS_REASON,
+    codes_text,
     condition_skip_reason,
+    format_rule,
+    inline_condition_reason,
+    is_error_code,
+    negated_status_codes,
+    split_rule,
+    status_matches,
     request_condition,
     request_condition_reason,
     resolve_field_path,
@@ -68,6 +78,10 @@ def _get_expected_status(test_case: Dict[str, Any]) -> Any:
     return expected.get("status_code")
 
 
+# "positive integer" (> 0) and "non-negative integer" (>= 0).
+_SIGNED_INTEGER_RE = re.compile(r"\b(non-?negative|positive)\s+integer\b")
+
+
 def _type_matches(value: Any, word: str) -> bool:
     py_type = _TYPE_WORDS[word]
     # bool is a subclass of int — keep boolean/integer checks distinct
@@ -77,10 +91,29 @@ def _type_matches(value: Any, word: str) -> bool:
 
 
 def _run_assertion_rule(
-    rule: str, response_data: Any, status_code: int, response_headers: Any = None
+    rule: str,
+    response_data: Any,
+    status_code: int,
+    response_headers: Any = None,
+    assertion_card: bool = False,
 ) -> Tuple[bool, str, bool]:
     """
     Evaluate one free-text validation rule as best as mechanically possible.
+
+    When the checker isn't sure what a rule means, the answer is
+    verifiable=False (Needs Review), never a pass or a fail:
+
+    - a condition ("When 429 is returned", "When If-None-Match is supplied",
+      "unless …", "only if …") the run can't confirm;
+    - a rule describing several cases, or naming several fields whose checks
+      can't be told apart;
+    - on an assertion card (``assertion_card=True``, the plain baseline
+      request), a rule that expects a 4xx/5xx status — it is about a bad
+      request the run never sent.
+
+    "must not return 500" is a negated status check. Rules with several
+    checks ("…; …") are split and each part keeps its own field: pass only
+    if every part passes, fail if any verifiable part fails.
 
     Shares its rule interpretation with the export translator
     (``core.assertion_rules``): the first dotted path (or quoted name) is the
@@ -115,18 +148,69 @@ def _run_assertion_rule(
         if req_condition is not None:
             return False, request_condition_reason(req_condition), False
 
+    # A condition anywhere ("unless …", "only if …", a "when …" before the
+    # verdict) can't be confirmed either.
+    inline = inline_condition_reason(rule)
+    if inline is not None:
+        return False, inline, False
+
+    # "200 on success; 401 on auth failure" — one run can't decide it.
+    whole_status = status_code_rule(rule)
+    if whole_status is not None and whole_status["multi_case"]:
+        return False, MULTI_CASE_STATUS_REASON, False
+
+    parts = split_rule(rule)
+    if parts is None:
+        return False, AMBIGUOUS_COMPOUND_REASON, False
+    if len(parts) == 1:
+        return _check_rule_part(
+            parts[0], response_data, status_code, response_headers,
+            assertion_card, conditional,
+        )
+    results = [
+        _check_rule_part(part, response_data, status_code, response_headers,
+                         assertion_card, conditional)
+        for part in parts
+    ]
+    detail = " · ".join(r[1] for r in results)
+    if any(not ok and verifiable for ok, _, verifiable in results):
+        return False, detail, True
+    if all(ok and verifiable for ok, _, verifiable in results):
+        return True, detail, True
+    return False, detail, False
+
+
+def _check_rule_part(
+    rule: str,
+    response_data: Any,
+    status_code: int,
+    response_headers: Any,
+    assertion_card: bool,
+    conditional: bool,
+) -> Tuple[bool, str, bool]:
+    """Check one part of a rule: a status expectation or one field."""
     lowered = rule.lower()
 
-    # Status-code rules first: "status code is 200", "must return HTTP 200",
-    # "responds with 201". Recognized even without the word "status".
+    # "must not return 500" / "must never return 5xx": passes unless that
+    # status came back. Checked on assertion cards too.
+    negated = negated_status_codes(rule)
+    if negated is not None:
+        joined = codes_text(negated)
+        if status_matches(status_code, negated):
+            return False, f"Expected anything but HTTP {joined}, got {status_code}", True
+        return True, f"Expected anything but HTTP {joined}, got {status_code}", True
+
+    # Status-code rules: "status code is 200", "must return HTTP 200",
+    # "responds with 201". Only numbers next to a status word count.
     status_rule = status_code_rule(rule)
     if status_rule is not None:
-        if status_rule["multi_case"]:
-            # "200 on success; 401 on auth failure" — one run can't decide it.
-            return False, MULTI_CASE_STATUS_REASON, False
         codes = status_rule["codes"]
-        joined = " or ".join(str(c) for c in codes)
-        return status_code in codes, f"Expected HTTP {joined}, got {status_code}", True
+        if assertion_card and all(is_error_code(c) for c in codes):
+            # The baseline request is a good one; an error expectation is
+            # about some bad input this run never sent.
+            return False, ERROR_CODE_ON_CARD_REASON.format(codes=codes_text(codes)), False
+        joined = codes_text(codes)
+        return status_matches(status_code, codes), f"Expected HTTP {joined}, got {status_code}", True
 
     target, expected_value = rule_field_and_value(rule)
     if target is None and conditional:
@@ -197,6 +281,25 @@ def _run_assertion_rule(
                 f"got {_value_repr(value, redact)})"
             ), True
         detail = f"field '{target}' present"
+        # A format rule is never passed on presence alone.
+        fmt = format_rule(rule, _TYPE_WORDS)
+        if fmt is not None:
+            if fmt["pattern"] is None:
+                return False, (
+                    f"Field '{target}' is there, but its {fmt['name']} format wasn't checked."
+                ), False
+            if isinstance(value, str) and fmt["pattern"].match(value):
+                return True, detail + f", {fmt['name']} format OK", True
+            return False, detail + f", not a valid {fmt['name']}", True
+        sign = _SIGNED_INTEGER_RE.search(lowered)
+        if sign:
+            non_negative = sign.group(1).startswith("non")
+            ok = _type_matches(value, "integer") and (
+                value >= 0 if non_negative else value > 0)
+            wanted = "non-negative integer" if non_negative else "positive integer"
+            if ok:
+                return True, detail + f", {wanted} OK", True
+            return False, detail + f", expected a {wanted} (got {_value_repr(value, redact)})", True
         for word in _TYPE_WORDS:
             if word in lowered:
                 if _type_matches(value, word):
@@ -517,7 +620,7 @@ def execute_test_case(
         if test_case.get("rule"):
             ok, detail, verifiable = _run_assertion_rule(
                 test_case["rule"], response_data, actual_status,
-                response_headers=response.headers,
+                response_headers=response.headers, assertion_card=True,
             )
             assertion_results.append({
                 "assertion": test_case["rule"], "passed": ok, "detail": detail,
