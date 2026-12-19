@@ -249,6 +249,16 @@ def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, sta
     return tests
 
 
+HAS_KEY_HELPER = '''def _has_key(data, key):
+    """True when key appears at any depth: dicts recursively, every list item."""
+    if isinstance(data, dict):
+        return key in data or any(_has_key(v, key) for v in data.values())
+    if isinstance(data, list):
+        return any(_has_key(v, key) for v in data)
+    return False
+'''
+
+
 def generate_pytest_script(endpoint: str, method: str, test_data: Dict[str, Any]) -> str:
     """
     Generate a pytest-compatible Python script from structured test data.
@@ -312,4 +322,7 @@ def generate_pytest_script(endpoint: str, method: str, test_data: Dict[str, Any]
         parts.append("    response = _make_request(HTTP_METHOD, ENDPOINT)")
         parts.append("    assert response.status_code in (200, 201, 204)")
 
+    # Absence rules search the whole body: define the helper they call.
+    if any("_has_key(data," in p for p in parts):
+        parts.insert(parts.index(_build_request_helper()) + 1, HAS_KEY_HELPER)
     return "\n".join(parts)

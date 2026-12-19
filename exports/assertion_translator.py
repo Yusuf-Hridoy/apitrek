@@ -133,16 +133,30 @@ def absent_field(rule: str) -> Optional[List[str]]:
     return (unwrap_field_path(target) or target).split(".")
 
 
+# Same reading as the live runner: a single key must be absent at any depth
+# (dicts recursively, every list item). The generated pytest file defines
+# _has_key; each Postman script defines hasKey.
+JS_HAS_KEY = (
+    "var hasKey = function hasKey(o, k) { "
+    "if (Array.isArray(o)) { return o.some(function (v) { return hasKey(v, k); }); } "
+    "if (o && typeof o === 'object') { return Object.prototype.hasOwnProperty.call(o, k) "
+    "|| Object.keys(o).some(function (p) { return hasKey(o[p], k); }); } "
+    "return false; };"
+)
+
+
 def _py_absent_check(segments: List[str], prefix: str) -> str:
+    if len(segments) == 1:
+        return f"assert not _has_key(data, {segments[0]!r})"
     expr = prefix
     for seg in segments[:-1]:
         expr = f"({expr}.get({seg!r}) if isinstance({expr}, dict) else None)"
-    if len(segments) == 1:
-        return f"assert {segments[-1]!r} not in {expr}"
     return f"assert not isinstance({expr}, dict) or {segments[-1]!r} not in {expr}"
 
 
 def _js_absent_check(segments: List[str], prefix: str) -> str:
+    if len(segments) == 1:
+        return f"pm.expect(hasKey(jsonData, {json.dumps(segments[0])})).to.be.false;"
     expr = prefix
     for seg in segments[:-1]:
         expr = f"(({expr}) || {{}})[{json.dumps(seg)}]"
@@ -482,6 +496,8 @@ def postman_assertions(response: Any, rules: List[str], stability: Optional[dict
     for rule in rules or []:
         absent = absent_field(rule)
         if absent:
+            if len(absent) == 1 and not absent_top:
+                lines.append(f"{base}{JS_HAS_KEY}")
             lines.append(f"{base}{_js_absent_check(absent, prefix)}")
             if len(absent) == 1:
                 absent_top.add(absent[0])

@@ -25,8 +25,10 @@ from core.assertion_rules import (
     MULTI_CASE_STATUS_REASON,
     codes_text,
     condition_skip_reason,
+    find_key_path,
     format_rule,
     inline_condition_reason,
+    is_empty_value,
     is_error_code,
     negated_status_codes,
     split_rule,
@@ -38,6 +40,7 @@ from core.assertion_rules import (
     rule_field_and_value,
     rule_implies_absence,
     rule_negates_field_value,
+    rule_requires_non_empty,
     status_code_rule,
     status_condition,
     status_matches_condition,
@@ -265,7 +268,7 @@ def _check_rule_part(
                 return False, f"field '{target}' is present but must not be", True
             return True, f"field '{target}' absent", True
         if not found:
-            if rule_checks_value(rule, expected_value):
+            if rule_checks_value(rule, expected_value) and not rule_requires_non_empty(rule):
                 # A value comparison on a field that isn't there has nothing
                 # to compare — not a failure, just unverifiable (Needs
                 # Review): the rule may assume a field the request never sent.
@@ -282,6 +285,11 @@ def _check_rule_part(
                 f"got {_value_repr(value, redact)})"
             ), True
         detail = f"field '{target}' present"
+        # "'email' must not be empty": "", whitespace, [], {} and null fail.
+        if rule_requires_non_empty(rule):
+            if is_empty_value(value):
+                return False, f"field '{target}' is empty", True
+            detail += ", not empty"
         # "'name' must not contain spaces": a negated value rule Apitrek
         # can't check is never passed on presence alone.
         if rule_negates_field_value(rule):
@@ -333,6 +341,16 @@ def _check_rule_part(
         result = _check_header(target)
         if result is not None:
             return result
+
+    # "Must not expose a 'password' field": the key must be absent at any
+    # depth, not only at the top level. The path is shown, never the value.
+    if wants_absent and len(segments) == 1 and "[" not in unwrapped:
+        path = find_key_path(response_data, unwrapped)
+        if path is None:
+            return True, f"field '{target}' absent", True
+        if path == unwrapped:
+            return False, f"field '{target}' is present but must not be", True
+        return False, f"field '{target}' is present at {path} but must not be", True
 
     # Field rules: dotted paths resolve through nested objects/lists.
     found, value = resolve_field_path(response_data, target)

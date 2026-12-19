@@ -5,6 +5,8 @@ numbers, format messages, and the same honesty in the exports.
 import ast
 import json
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -17,9 +19,10 @@ import yaml
 
 from core.assertion_rules import status_code_rule
 from core.test_executor import _run_assertion_rule, execute_test_case
+from exports.assertion_translator import JS_HAS_KEY
 from exports.cicd_generator import generate_github_actions_yaml
 from exports.postman_generator import generate_postman_collection
-from exports.python_test_generator import generate_pytest_script
+from exports.python_test_generator import HAS_KEY_HELPER, generate_pytest_script
 
 ENDPOINT = "https://api.example.com/users/1"
 CORPUS = json.loads((Path(__file__).parent / "fixtures" / "rule_corpus.json").read_text())
@@ -198,13 +201,15 @@ def test_absence_rule_exports_as_not_in(rule, grounded):
     script = generate_pytest_script(ENDPOINT, "GET", data)
     funcs = _test_functions(script)
     body = ast.unparse(next(f for n, f in funcs.items() if n.startswith("test_assertion_")))
-    assert f"assert '{key}' not in data" in body
+    assert f"assert not _has_key(data, '{key}')" in body
+    assert "def _has_key(data, key):" in script
     assert "pytest.mark.skip" not in body
     assert f"data['{key}']" not in body and f'data["{key}"]' not in body
 
     collection = generate_postman_collection(ENDPOINT, "GET", data)
     json.loads(collection)
-    assert f'to.not.have.property(\\"{key}\\")' in collection
+    assert "var hasKey = function hasKey" in collection
+    assert f'hasKey(jsonData, \\"{key}\\")).to.be.false' in collection
     assert f'to.have.property(\\"{key}\\")' not in collection
 
 
@@ -213,5 +218,30 @@ def test_absent_field_in_the_sample_is_never_type_checked():
     data["sample_response"] = {"id": 1, "password": "x"}
     data["positive_test_cases"][0]["expected"]["validation_rules"] = ["Must not expose a 'password' field"]
     script = generate_pytest_script(ENDPOINT, "GET", data)
-    assert "assert 'password' not in data" in script
+    assert "assert not _has_key(data, 'password')" in script
     assert 'data["password"]' not in script
+
+
+NESTED_BODIES = [
+    ({"user": {"id": 1, "password": "x"}}, True),
+    ({"data": [{"id": 1}, {"id": 2, "password": "x"}]}, True),
+    ([{"id": 1, "password": "x"}], True),
+    ({"id": 1, "password": "x"}, True),
+    ({"id": 1, "user": {"id": 2}, "data": [{"id": 3}], "note": "password"}, False),
+]
+
+
+@pytest.mark.parametrize("body,found", NESTED_BODIES)
+def test_exported_key_search_finds_nested_keys(body, found):
+    scope = {}
+    exec(HAS_KEY_HELPER, scope)
+    assert scope["_has_key"](body, "password") is found
+    if shutil.which("node"):
+        js = f"{JS_HAS_KEY}\nprocess.stdout.write(String(hasKey({json.dumps(body)}, 'password')));"
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True)
+        assert out.stdout == str(found).lower()
+
+
+def test_no_helper_without_an_absence_rule():
+    assert "_has_key" not in generate_pytest_script(ENDPOINT, "GET", _test_data([]))
+    assert "hasKey" not in generate_postman_collection(ENDPOINT, "GET", _test_data([]))

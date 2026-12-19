@@ -332,6 +332,51 @@ def rule_negates_field_value(rule: str) -> bool:
     return _negated_field_reading(rule) == "qualified"
 
 
+def find_key_path(data: Any, key: str) -> Optional[str]:
+    """Where ``key`` first appears at any depth (dicts recursively, every list
+    item), as a path like ``data[0].password``, or None. An absence rule
+    holds only when the key is nowhere in the body."""
+    def walk(node: Any, path: str) -> Optional[str]:
+        if isinstance(node, dict):
+            if key in node:
+                return f"{path}.{key}" if path else key
+            for k, v in node.items():
+                found = walk(v, f"{path}.{k}" if path else str(k))
+                if found:
+                    return found
+        elif isinstance(node, list):
+            for i, v in enumerate(node):
+                found = walk(v, f"{path}[{i}]")
+                if found:
+                    return found
+        return None
+    return walk(data, "")
+
+
+# "must not be empty", "non-empty", "must have a value", "cannot be blank".
+_NON_EMPTY_RE = re.compile(
+    r"\bnon[- ]?(?:empty|blank)\b|"
+    r"\b(?:(?:must|should|shall|can|may|will)\s+not|mustn't|shouldn't|cannot|can't|won't)"
+    r"\s+be\s+(?:an?\s+)?(?:empty|blank)\b|"
+    r"\b(?:must|should|shall)\s+(?:always\s+)?have\s+a\s+value\b",
+    re.IGNORECASE,
+)
+
+
+def rule_requires_non_empty(rule: str) -> bool:
+    """True when the rule says the field must hold a value: "", a
+    whitespace-only string, [], {} and null all fail it."""
+    return bool(_NON_EMPTY_RE.search(str(rule)))
+
+
+def is_empty_value(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    return isinstance(value, (list, dict)) and not value
+
+
 def unwrap_field_path(dotted: str) -> Optional[str]:
     """The path without a ``response.``-style wrapper, or None if it has none.
 

@@ -922,5 +922,465 @@
     "expected": "pass",
     "is_assertion_card": true,
     "note": "filler after the verb keeps it an absence rule"
+  },
+  {
+    "rule": "Must not expose a 'password' field",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "user": {
+        "id": 1,
+        "password": "x"
+      }
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "absence searches nested objects"
+  },
+  {
+    "rule": "Must not expose a 'password' field",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "data": [
+        {
+          "id": 1
+        },
+        {
+          "id": 2,
+          "password": "x"
+        }
+      ]
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "absence searches every list item"
+  },
+  {
+    "rule": "Must not expose a 'password' field",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "password": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "absence: present at the top level"
+  },
+  {
+    "rule": "Must not expose a 'password' field",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "user": {
+        "id": 2
+      },
+      "data": [
+        {
+          "id": 3
+        }
+      ]
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "absence: absent at every depth"
+  },
+  {
+    "rule": "'api_key' should never be present",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "user": {
+        "id": 1,
+        "api_key": "x"
+      }
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "absence searches nested objects"
+  },
+  {
+    "rule": "'api_key' should never be present",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "data": [
+        {
+          "id": 1
+        },
+        {
+          "id": 2,
+          "api_key": "x"
+        }
+      ]
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "absence searches every list item"
+  },
+  {
+    "rule": "'api_key' should never be present",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "api_key": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "absence: present at the top level"
+  },
+  {
+    "rule": "'api_key' should never be present",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "user": {
+        "id": 2
+      },
+      "data": [
+        {
+          "id": 3
+        }
+      ]
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "absence: absent at every depth"
+  },
+  {
+    "rule": "'email' must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": ""
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "   "
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": []
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": {}
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": null
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty: a missing field fails"
+  },
+  {
+    "rule": "'email' must be a non-empty string",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": ""
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must be a non-empty string",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "   "
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must be a non-empty string",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": []
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must be a non-empty string",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": {}
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must be a non-empty string",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": null
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must be a non-empty string",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must be a non-empty string",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty: a missing field fails"
+  },
+  {
+    "rule": "'email' must have a value",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": ""
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must have a value",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "   "
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must have a value",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": []
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must have a value",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": {}
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must have a value",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": null
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must have a value",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' must have a value",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty: a missing field fails"
+  },
+  {
+    "rule": "'email' cannot be blank",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": ""
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' cannot be blank",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "   "
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' cannot be blank",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": []
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' cannot be blank",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": {}
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' cannot be blank",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": null
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' cannot be blank",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "non-empty checks the value, not only presence"
+  },
+  {
+    "rule": "'email' cannot be blank",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "non-empty: a missing field fails"
   }
 ]
