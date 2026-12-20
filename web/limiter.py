@@ -26,4 +26,5 @@ limiter = Limiter(key_func=client_ip_key, default_limits=DEFAULT_LIMITS)
 LIMIT_GENERATE = os.getenv("RATE_LIMIT_GENERATE", "10/minute;100/day")
 LIMIT_SECURITY_SCAN = os.getenv("RATE_LIMIT_SECURITY", "5/minute;40/day")
 LIMIT_EXECUTE_SUITE = os.getenv("RATE_LIMIT_EXECUTE", "15/minute;200/day")
-LIMIT_EXECUTE_SINGLE = os.getenv("RATE_LIMIT_EXECUTE_SINGLE", "30/minute;300/day")
+# One Run All is about 20 single runs; two in a minute must fit.
+LIMIT_EXECUTE_SINGLE = os.getenv("RATE_LIMIT_EXECUTE_SINGLE", "90/minute;1500/day")

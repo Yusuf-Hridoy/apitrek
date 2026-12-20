@@ -7,7 +7,12 @@ import json
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from core.assertion_rules import rule_skip_reason
+from core.assertion_rules import (
+    NOTHING_TO_CHECK_REASON,
+    borrowed_value_reason,
+    case_has_nothing_to_check,
+    rule_skip_reason,
+)
 from exports.assertion_translator import absent_field, postman_assertions
 
 
@@ -145,6 +150,10 @@ def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method
         script_lines = [
             f'pm.test.skip({json.dumps(f"[SKIPPED] {title}")}, function () {{}});',
         ]
+    elif case_has_nothing_to_check(case):
+        script_lines = [
+            f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {NOTHING_TO_CHECK_REASON}")}, function () {{}});',
+        ]
     else:
         script_lines = _build_test_script(expected, sample, stability)
 
@@ -183,6 +192,8 @@ def _build_assertion_item(assertion: Dict[str, Any], endpoint: str, method: str,
     severity = assertion.get("severity", "medium")
 
     skip_reason = rule_skip_reason(rule, assertion_card=True)
+    if assertion.get("uses_request_of"):
+        skip_reason = borrowed_value_reason(assertion["uses_request_of"])
     assertion_lines = postman_assertions(sample, [rule], stability)
     # The translator's generic <500 fallback (emitted when the sample response
     # has no schema to check against) is the same fake-pass pattern as a

@@ -21,10 +21,18 @@ import requests
 
 from core.assertion_rules import (
     AMBIGUOUS_COMPOUND_REASON,
+    NOTHING_TO_CHECK_REASON,
+    borrowed_value_reason,
+    case_has_nothing_to_check,
+    EMPTY_LIST_REASON,
+    NO_LIST_REASON,
+    REQUEST_VALUE_REASON,
     ERROR_CODE_ON_CARD_REASON,
     MULTI_CASE_STATUS_REASON,
     codes_text,
     condition_skip_reason,
+    contains_rule,
+    each_list_name,
     find_key_path,
     format_rule,
     inline_condition_reason,
@@ -35,7 +43,10 @@ from core.assertion_rules import (
     status_matches,
     request_condition,
     request_condition_reason,
+    request_value,
+    request_value_reference,
     resolve_field_path,
+    rule_applies_to_each_item,
     rule_checks_value,
     rule_field_and_value,
     rule_implies_absence,
@@ -44,6 +55,7 @@ from core.assertion_rules import (
     status_code_rule,
     status_condition,
     status_matches_condition,
+    typed_value_word,
     unquoted_named_target,
     unwrap_field_path,
     values_equal,
@@ -74,6 +86,31 @@ _CLIENT_REFUSAL_ERRORS = (
 )
 
 
+# A test card that needs a burst of requests or a slow reply can't be judged
+# on the one request Apitrek sends.
+_LOAD_ONLY_CODES = {408, 429, 502, 503, 504}
+_LOAD_WORDS_RE = re.compile(
+    r"\bburst|\brate[ -]?limit|\bthrottl|\bconcurren|\bparallel\b|\bflood|\bload\b|"
+    r"\btime[ -]?outs?\b|\bslow|\bretry[ -]after\b|\bbackoff\b|\bgateway\b",
+    re.IGNORECASE,
+)
+LOAD_TEST_REASON = (
+    "This test needs many requests or a slow reply, and Apitrek sends one request "
+    "per test. Check it with a load tool."
+)
+
+
+def _needs_load_tool(test_case: Dict[str, Any], expected_codes: List[int]) -> bool:
+    """True for a test card that expects only 408/429/502/503/504 and talks
+    about a burst, a rate limit, a timeout or load."""
+    if test_case.get("rule") or not expected_codes:
+        return False
+    if not set(expected_codes) <= _LOAD_ONLY_CODES:
+        return False
+    text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
+    return bool(_LOAD_WORDS_RE.search(text))
+
+
 def _get_expected_status(test_case: Dict[str, Any]) -> Any:
     """Pull the expected status code from either supported shape."""
     if test_case.get("expected_status") is not None:
@@ -100,6 +137,7 @@ def _run_assertion_rule(
     status_code: int,
     response_headers: Any = None,
     assertion_card: bool = False,
+    request_url: Optional[str] = None,
 ) -> Tuple[bool, str, bool]:
     """
     Evaluate one free-text validation rule as best as mechanically possible.
@@ -169,14 +207,16 @@ def _run_assertion_rule(
     if len(parts) == 1:
         return _check_rule_part(
             parts[0], response_data, status_code, response_headers,
-            assertion_card, conditional,
+            assertion_card, conditional, request_url,
         )
     results = [
         _check_rule_part(part, response_data, status_code, response_headers,
-                         assertion_card, conditional)
+                         assertion_card, conditional, request_url)
         for part in parts
     ]
-    detail = " · ".join(r[1] for r in results)
+    # The same reason twice ("Rule not mechanically verifiable · Rule not
+    # mechanically verifiable") is shown once.
+    detail = " · ".join(dict.fromkeys(r[1] for r in results))
     if any(not ok and verifiable for ok, _, verifiable in results):
         return False, detail, True
     if all(ok and verifiable for ok, _, verifiable in results):
@@ -191,6 +231,7 @@ def _check_rule_part(
     response_headers: Any,
     assertion_card: bool,
     conditional: bool,
+    request_url: Optional[str] = None,
 ) -> Tuple[bool, str, bool]:
     """Check one part of a rule: a status expectation or one field."""
     lowered = rule.lower()
@@ -216,13 +257,32 @@ def _check_rule_part(
         joined = codes_text(codes)
         return status_matches(status_code, codes), f"Expected HTTP {joined}, got {status_code}", True
 
-    target, expected_value = rule_field_and_value(rule)
+    # "'url' must contain 'Bob'": the quoted value after the verb is what the
+    # field must contain, never a second field.
+    contains = contains_rule(rule)
+    if contains is not None:
+        target, contains_value = contains
+        expected_value = None
+    else:
+        contains_value = None
+        target, expected_value = rule_field_and_value(rule)
     if target is None and conditional:
         # "On 401, a WWW-Authenticate header must be present"
         target = unquoted_named_target(rule)
     if target is None:
         return False, "Rule not mechanically verifiable — manual review recommended", False
     wants_absent = rule_implies_absence(rule)
+
+    # "equal to the numeric ID supplied in the path": compare with the value
+    # in the request that was really sent, or don't judge it.
+    request_ref = None
+    if expected_value is None and contains_value is None:
+        ref = request_value_reference(rule)
+        if ref is not None:
+            sent = request_value(ref, unwrap_field_path(target) or target, request_url)
+            if sent is None:
+                return False, REQUEST_VALUE_REASON, False
+            expected_value, request_ref = sent, ref["where"]
 
     # "response.headers['User-Agent']" names a header inside a path.
     unwrapped = unwrap_field_path(target) or target
@@ -252,6 +312,12 @@ def _check_rule_part(
         if not present:
             return False, f"header '{name}' MISSING", True
         detail = f"header '{name}' present"
+        if contains_value is not None:
+            # Header values compare case-insensitively; the value is never shown.
+            actual = str(header_map[str(name).lower()])
+            if contains_value.lower() in actual.lower():
+                return True, f"header '{name}' contains {contains_value!r}", True
+            return False, f"header '{name}' doesn't contain {contains_value!r}", True
         if expected_value is not None:
             actual = header_map[str(name).lower()]
             if values_equal(actual, expected_value):
@@ -268,7 +334,8 @@ def _check_rule_part(
                 return False, f"field '{target}' is present but must not be", True
             return True, f"field '{target}' absent", True
         if not found:
-            if rule_checks_value(rule, expected_value) and not rule_requires_non_empty(rule):
+            checks_value = rule_checks_value(rule, expected_value) or contains_value is not None
+            if checks_value and not rule_requires_non_empty(rule):
                 # A value comparison on a field that isn't there has nothing
                 # to compare — not a failure, just unverifiable (Needs
                 # Review): the rule may assume a field the request never sent.
@@ -277,9 +344,28 @@ def _check_rule_part(
                     "checked — the test may assume a field that wasn't sent"
                 ), False
             return False, f"field '{target}' MISSING", True
+        if contains_value is not None:
+            return _check_contains(value)
         if expected_value is not None:
+            # "integer equal to 99": the type and the value are both checked.
+            typed = typed_value_word(rule)
+            if typed and not _type_matches(value, typed):
+                return False, (
+                    f"field '{target}' expected type {typed} (got {type(value).__name__})"
+                ), True
+            if request_ref:
+                sent_text = _value_repr(expected_value, redact)
+                if values_equal(value, expected_value):
+                    return True, (
+                        f"field '{target}' matches the request's {request_ref} value {sent_text}"
+                    ), True
+                return False, (
+                    f"field '{target}' is {_value_repr(value, redact)}, but the request's "
+                    f"{request_ref} has {sent_text}"
+                ), True
             if values_equal(value, expected_value):
-                return True, f"field '{target}' value matches", True
+                type_note = f", type {typed} OK" if typed else ""
+                return True, f"field '{target}' value matches{type_note}", True
             return False, (
                 f"field '{target}' value differs (expected {expected_value!r}, "
                 f"got {_value_repr(value, redact)})"
@@ -325,6 +411,64 @@ def _check_rule_part(
                 ), True
         return True, detail, True
 
+    def _check_contains(value: Any):
+        # String: substring. List: the item is in it. Object: the key is in it.
+        if isinstance(value, str):
+            ok = contains_value in value
+        elif isinstance(value, list):
+            ok = any(values_equal(item, contains_value)
+                     for item in value if not isinstance(item, (dict, list)))
+        elif isinstance(value, dict):
+            ok = contains_value in value
+        else:
+            kind = "null" if value is None else type(value).__name__
+            return False, (
+                f"Field '{target}' is {kind}, so what it contains can't be checked."
+            ), False
+        if ok:
+            return True, f"field '{target}' contains {contains_value!r}", True
+        return False, f"field '{target}' doesn't contain {contains_value!r}", True
+
+    def _check_each():
+        # "each item ...": every item of the top-level list, or of the list
+        # the path leads to, is checked; the first bad item is named.
+        located = _find_list(response_data, target) or _find_list(response_data, unwrapped)
+        list_name = each_list_name(rule)
+        if located is None and list_name:
+            # "each item in data has userId == 1": the list is named.
+            found_list, items = resolve_field_path(response_data, list_name)
+            if found_list and isinstance(items, list):
+                located = items, unwrapped
+        if located is None:
+            return False, NO_LIST_REASON, False
+        items, rest = located
+        if not items:
+            return False, EMPTY_LIST_REASON, False
+        label = rest or "value"
+        first_detail, unverified = None, None
+        for i, item in enumerate(items):
+            if rest:
+                found, value = resolve_field_path(item, rest)
+            else:
+                found, value = True, item
+            ok, detail, verifiable = _check_field(found, value)
+            if verifiable and not ok:
+                if found and expected_value is not None and not values_equal(value, expected_value):
+                    return False, (
+                        f"item {i}: {label} is {_value_repr(value)}, expected {expected_value}"
+                    ), True
+                return False, f"item {i}: {detail}", True
+            if not verifiable and unverified is None:
+                unverified = f"item {i}: {detail}"
+            if first_detail is None:
+                first_detail = detail
+        if unverified:
+            return False, unverified, False
+        return True, f"all {len(items)} items: {first_detail}", True
+
+    if rule_applies_to_each_item(rule) and not wants_absent:
+        return _check_each()
+
     if header_path:
         # Plenty of APIs (httpbin and friends) echo the request headers in
         # the body — look there first, then at the real response headers.
@@ -355,6 +499,22 @@ def _check_rule_part(
     # Field rules: dotted paths resolve through nested objects/lists.
     found, value = resolve_field_path(response_data, target)
     return _check_field(found, value)
+
+
+def _find_list(data: Any, path: str) -> Optional[Tuple[list, str]]:
+    """(list, rest of the path) for an "each item" rule: the top-level list,
+    or the first list the path leads to. None when there is no list."""
+    if isinstance(data, list):
+        return data, path
+    segments = str(path).split(".")
+    current = data
+    for i, segment in enumerate(segments):
+        if not isinstance(current, dict) or segment not in current:
+            return None
+        current = current[segment]
+        if isinstance(current, list):
+            return current, ".".join(segments[i + 1:])
+    return None
 
 
 def _is_sensitive_header(name: Any) -> bool:
@@ -588,6 +748,7 @@ def execute_test_case(
     outcome = "failed"
     url = endpoint
     req_method = (method or "GET").upper()
+    load_test = _needs_load_tool(test_case, expected_codes)
 
     start = time.perf_counter()
     try:
@@ -633,10 +794,19 @@ def execute_test_case(
                 "detail": f"Expected HTTP {joined}, got {actual_status}",
             })
 
+        if load_test:
+            # One request can't show a burst or a timeout: the reply is
+            # recorded, the status isn't judged.
+            for entry in assertion_results:
+                if entry.get("kind") != "info" and "verifiable" not in entry:
+                    entry["verifiable"] = False
+                    entry["detail"] = f"{entry['detail']} · {LOAD_TEST_REASON}"
+
         expected = test_case.get("expected") or {}
         for rule in expected.get("validation_rules") or []:
             ok, detail, verifiable = _run_assertion_rule(
-                rule, response_data, actual_status, response_headers=response.headers
+                rule, response_data, actual_status, response_headers=response.headers,
+                request_url=url,
             )
             assertion_results.append({
                 "assertion": rule, "passed": ok, "detail": detail, "verifiable": verifiable,
@@ -644,13 +814,25 @@ def execute_test_case(
 
         # Cases from the assertions list carry their own free-text rule
         if test_case.get("rule"):
-            ok, detail, verifiable = _run_assertion_rule(
-                test_case["rule"], response_data, actual_status,
-                response_headers=response.headers, assertion_card=True,
-            )
+            borrowed = test_case.get("uses_request_of")
+            if borrowed:
+                # The value comes from another test's request; the normal run
+                # never sent it, so comparing would be a false FAIL.
+                ok, detail, verifiable = False, borrowed_value_reason(borrowed), False
+            else:
+                ok, detail, verifiable = _run_assertion_rule(
+                    test_case["rule"], response_data, actual_status,
+                    response_headers=response.headers, assertion_card=True,
+                    request_url=url,
+                )
             assertion_results.append({
                 "assertion": test_case["rule"], "passed": ok, "detail": detail,
                 "verifiable": verifiable,
+            })
+        elif case_has_nothing_to_check(test_case):
+            assertion_results.append({
+                "assertion": "Nothing to check", "passed": False,
+                "detail": NOTHING_TO_CHECK_REASON, "verifiable": False,
             })
 
     except BlockedURLError as e:
@@ -678,16 +860,17 @@ def execute_test_case(
         checks = [a for a in assertion_results if a.get("kind") != "info"]
         verifiable_checks = [a for a in checks if a.get("verifiable", True)]
         unverifiable = [a for a in checks if a.get("verifiable") is False]
-        if any(not a["passed"] for a in verifiable_checks):
+        if load_test:
+            # A burst/timeout test is never judged on one request.
+            outcome = "needs_review"
+        elif any(not a["passed"] for a in verifiable_checks):
             outcome = "failed"
         elif verifiable_checks:
             outcome = "passed"
-        elif unverifiable:
-            # Everything checkable-by-nothing: honest "needs review".
-            outcome = "needs_review"
         else:
-            # No checks at all: a successful response counts as a pass.
-            outcome = "passed" if 200 <= actual_status < 400 else "failed"
+            # Nothing was checkable (or nothing to check): honest
+            # "needs review", never a pass.
+            outcome = "needs_review"
 
     return {
         "test_case_id": str(test_case.get("id", "")),

@@ -7,7 +7,12 @@ import json
 import re
 from typing import Any, Dict, List
 
-from core.assertion_rules import rule_skip_reason
+from core.assertion_rules import (
+    NOTHING_TO_CHECK_REASON,
+    borrowed_value_reason,
+    case_has_nothing_to_check,
+    rule_skip_reason,
+)
 from exports.assertion_translator import absent_field, pytest_assertions
 
 
@@ -129,6 +134,9 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
         docstring = " - ".join(doc_parts)
 
         skip = case.get("skip")
+        if not skip and case_has_nothing_to_check(case):
+            # Needs review in Apitrek too: no expected status, no rules.
+            skip = {"reason": NOTHING_TO_CHECK_REASON}
         if skip:
             # Skipped in Apitrek too (e.g. a login test on a public endpoint):
             # export as a pytest skip, never a fake pass. The reason is escaped
@@ -210,6 +218,8 @@ def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, sta
         seen_names.add(name)
 
         skip_reason = rule_skip_reason(rule, assertion_card=True)
+        if assertion.get("uses_request_of"):
+            skip_reason = borrowed_value_reason(assertion["uses_request_of"])
         assertion_lines = pytest_assertions(sample, [rule], stability)
         if skip_reason:
             # Same verdict as the live runner: not checkable on the baseline

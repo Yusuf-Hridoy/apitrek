@@ -1382,5 +1382,583 @@
     "expected": "fail",
     "is_assertion_card": true,
     "note": "non-empty: a missing field fails"
+  },
+  {
+    "rule": "response.url contains 'name=alice'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "30",
+        "name": "alice"
+      },
+      "headers": {
+        "Accept": "*/*",
+        "Host": "httpbin.org",
+        "User-Agent": "python-requests/2.32.3"
+      },
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 4 #1: contains compares the value"
+  },
+  {
+    "rule": "response.url contains 'name=%C3%89lise%20Dupont'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "30",
+        "name": "alice"
+      },
+      "headers": {
+        "Accept": "*/*",
+        "Host": "httpbin.org",
+        "User-Agent": "python-requests/2.32.3"
+      },
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 4 #1: contains compares the value (live Wrong PASS)"
+  },
+  {
+    "rule": "'url' must contain 'Bob'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "30",
+        "name": "alice"
+      },
+      "headers": {
+        "Accept": "*/*",
+        "Host": "httpbin.org",
+        "User-Agent": "python-requests/2.32.3"
+      },
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 4 #1: contains compares the value; the quoted value is not a second field"
+  },
+  {
+    "rule": "'tags' must include 'admin'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "tags": [
+        "user",
+        "admin"
+      ]
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 4 #1: contains compares the value (list item)"
+  },
+  {
+    "rule": "'tags' should contain 'root'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "tags": [
+        "user",
+        "admin"
+      ]
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 4 #1: contains compares the value (list item)"
+  },
+  {
+    "rule": "'user' must contain 'email'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "user": {
+        "email": "a@b.co"
+      }
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 4 #1: contains compares the value (dict key)"
+  },
+  {
+    "rule": "Field 'id' must be an integer equal to 99",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 4 #2: equal to checks type and value (live Wrong PASS)"
+  },
+  {
+    "rule": "Field 'id' must be an integer equal to 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 4 #2: equal to checks type and value"
+  },
+  {
+    "rule": "Field 'id' must be an integer equal to 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "1"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 4 #2: equal to checks type and value; the type is wrong"
+  },
+  {
+    "rule": "Field 'id' must be an integer equal to the numeric ID supplied in the path",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 4 #2: equal to checks type and value; compared with the path of the request sent",
+    "request_url": "https://jsonplaceholder.typicode.com/users/1"
+  },
+  {
+    "rule": "Field 'id' must be an integer equal to the numeric ID supplied in the path",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 2
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 4 #2: equal to checks type and value; compared with the path of the request sent",
+    "request_url": "https://jsonplaceholder.typicode.com/users/1"
+  },
+  {
+    "rule": "Field 'id' must be an integer equal to the numeric ID supplied in the path",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 2
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 4 #2: equal to checks type and value; no numeric ID in the path",
+    "request_url": "https://jsonplaceholder.typicode.com/users/me"
+  },
+  {
+    "rule": "each item contains integer userId == 1",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1
+      },
+      {
+        "userId": 1
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 4 #3: each item checks every item"
+  },
+  {
+    "rule": "each item contains integer userId == 1",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1
+      },
+      {
+        "userId": 2
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 4 #3: each item checks every item (live Wrong PASS)"
+  },
+  {
+    "rule": "each item contains integer userId == 1",
+    "status": 200,
+    "headers": {},
+    "body": [],
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 4 #3: each item checks every item; empty list"
+  },
+  {
+    "rule": "every object's userId equals 2",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 2
+      },
+      {
+        "userId": 1
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 4 #3: each item checks every item"
+  },
+  {
+    "rule": "no 429 Too Many Requests response",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "round 4 #4a: 'no <code>' is a negation"
+  },
+  {
+    "rule": "no 429 Too Many Requests response",
+    "status": 429,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "fail",
+    "is_assertion_card": false,
+    "note": "round 4 #4a: 'no <code>' is a negation"
+  },
+  {
+    "rule": "No 5xx errors",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 4 #4a: 'no 5xx' is a negation"
+  },
+  {
+    "rule": "No 5xx errors",
+    "status": 503,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 4 #4a: 'no 5xx' is a negation"
+  },
+  {
+    "rule": "id field equals 10",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 10
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 4 #4b: 'field' is filler, not a field name"
+  },
+  {
+    "rule": "id field equals 10",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 11
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 4 #4b: 'field' is filler, not a field name"
+  },
+  {
+    "rule": "the name field must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "name": ""
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 4 #4b: the field is 'name'"
+  },
+  {
+    "rule": "the name field must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "name": "Leanne"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 4 #4b: the field is 'name'"
+  },
+  {
+    "rule": "Response time < 500 ms; no response > 2 s",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 4 #4c: repeated reason shown once"
+  },
+  {
+    "case": {
+      "id": "TC-AST-01",
+      "category": "assertion",
+      "rule": "response.args.name == 'Bob'",
+      "uses_request_of": "TC-POS-01"
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "30",
+        "name": "alice"
+      },
+      "headers": {
+        "Accept": "*/*",
+        "Host": "httpbin.org",
+        "User-Agent": "python-requests/2.32.3"
+      },
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "not_verifiable",
+    "note": "round 4 #5: value from another test's request (live Wrong FAIL)",
+    "request_url": "https://httpbin.org/get?name=alice&age=30"
+  },
+  {
+    "case": {
+      "id": "TC-AST-01",
+      "category": "assertion",
+      "rule": "response.args.age == '45'",
+      "uses_request_of": "TC-POS-01"
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "30",
+        "name": "alice"
+      },
+      "headers": {
+        "Accept": "*/*",
+        "Host": "httpbin.org",
+        "User-Agent": "python-requests/2.32.3"
+      },
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "not_verifiable",
+    "note": "round 4 #5: value from another test's request (live Wrong FAIL)",
+    "request_url": "https://httpbin.org/get?name=alice&age=30"
+  },
+  {
+    "case": {
+      "id": "TC-AST-01",
+      "category": "assertion",
+      "rule": "response.args.name == 'Élise Dupont'",
+      "uses_request_of": "TC-POS-01"
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "30",
+        "name": "alice"
+      },
+      "headers": {
+        "Accept": "*/*",
+        "Host": "httpbin.org",
+        "User-Agent": "python-requests/2.32.3"
+      },
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "not_verifiable",
+    "note": "round 4 #5: value from another test's request (live Wrong FAIL)",
+    "request_url": "https://httpbin.org/get?name=alice&age=30"
+  },
+  {
+    "case": {
+      "id": "TC-AST-01",
+      "category": "assertion",
+      "rule": "response.args.age == '0'",
+      "uses_request_of": "TC-POS-01"
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "30",
+        "name": "alice"
+      },
+      "headers": {
+        "Accept": "*/*",
+        "Host": "httpbin.org",
+        "User-Agent": "python-requests/2.32.3"
+      },
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "not_verifiable",
+    "note": "round 4 #5: value from another test's request (live Wrong FAIL)",
+    "request_url": "https://httpbin.org/get?name=alice&age=30"
+  },
+  {
+    "case": {
+      "id": "TC-AST-01",
+      "category": "assertion",
+      "rule": "response.headers['User-Agent'] == 'qa-engine/1.0'",
+      "uses_request_of": "TC-POS-01"
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "30",
+        "name": "alice"
+      },
+      "headers": {
+        "Accept": "*/*",
+        "Host": "httpbin.org",
+        "User-Agent": "python-requests/2.32.3"
+      },
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "not_verifiable",
+    "note": "round 4 #5: value from another test's request (live Wrong FAIL)",
+    "request_url": "https://httpbin.org/get?name=alice&age=30"
+  },
+  {
+    "case": {
+      "id": "TC-AST-01",
+      "category": "assertion",
+      "rule": "response.args.name == 'alice'"
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "30",
+        "name": "alice"
+      },
+      "headers": {
+        "Accept": "*/*",
+        "Host": "httpbin.org",
+        "User-Agent": "python-requests/2.32.3"
+      },
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "pass",
+    "note": "round 4 #5: value from another test's request; the baseline value is checked",
+    "request_url": "https://httpbin.org/get?name=alice&age=30"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-02",
+      "category": "edge",
+      "title": "Burst request rate limiting",
+      "expected": {
+        "status_code": 429
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "note": "round 4 #6: one request can't show a burst or a timeout (live Wrong FAIL)"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-02",
+      "category": "edge",
+      "title": "Burst request rate limiting",
+      "expected": {
+        "status_code": [
+          200,
+          429
+        ]
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "note": "round 4 #6: one request can't show a burst or a timeout; 200 allowed"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-03",
+      "category": "edge",
+      "title": "Client timeout simulation",
+      "expected": {
+        "status_code": 504
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "note": "round 4 #6: one request can't show a burst or a timeout (live Wrong FAIL)"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-01",
+      "category": "negative",
+      "title": "Not found",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "fail",
+    "note": "round 4 #6: one request can't show a burst or a timeout; an ordinary case is unchanged"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-01",
+      "category": "negative",
+      "title": "Not found",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {},
+    "body": {
+      "error": "x"
+    },
+    "expected": "pass",
+    "note": "round 4 #6: one request can't show a burst or a timeout; an ordinary case is unchanged"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-05",
+      "category": "edge",
+      "title": "Unicode name",
+      "expected": {}
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "note": "round 4 #7: nothing to check is not a pass (live Wrong PASS)"
   }
 ]

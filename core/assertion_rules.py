@@ -25,6 +25,7 @@ the two cannot drift apart:
 """
 import re
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 # Any quoted run, including empty values and values with spaces or slashes.
 _QUOTED_RE = re.compile(r"['\"]([^'\"]*)['\"]")
@@ -35,7 +36,7 @@ _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][\w.\-]*$")
 # Equals-style phrases. A quoted token after one of these is the expected
 # value, never another field name.
 _EQUALITY_PHRASES = (
-    "equals", "must be", "should be", "==", " is ", "was", "matches",
+    "equals", "equal to", "must be", "should be", "==", " is ", "was", "matches",
 )
 
 # Negation means absence — but only for presence-ish verbs. "must not be
@@ -152,13 +153,61 @@ def _unquoted_value_after(text: str, start: int) -> Optional[str]:
     return None
 
 
+# Words that are never a field name: "id field equals 10" names "id".
+_FILLER_NAMES = {"field", "the", "value", "response", "body", "key", "property", "attribute"}
+
+# "id field equals 10", "the name field must not be empty": an unquoted name
+# before field/key/property/attribute at the start of the rule.
+_LEADING_NAMED_FIELD_RE = re.compile(
+    r"^\s*(?:the\s+)?(?P<name>[A-Za-z_]\w*)\s+(?:field|key|property|attribute)\b",
+    re.IGNORECASE,
+)
+
+
 def _unquoted_field_before(text: str) -> Optional[str]:
-    """The single identifier right before an equality phrase, or None."""
-    match = _TRAILING_IDENTIFIER_RE.search(text)
+    """The single identifier right before an equality phrase, or None.
+    Filler words ("field", "value", ...) are skipped."""
+    while True:
+        match = _TRAILING_IDENTIFIER_RE.search(text)
+        if not match:
+            return None
+        token = match.group(1)
+        if token.lower() not in _FILLER_NAMES:
+            break
+        text = text[: match.start()]
+    return None if _is_not_a_field(token) else token
+
+
+def _leading_named_field(text: str) -> Optional[str]:
+    match = _LEADING_NAMED_FIELD_RE.match(text)
     if not match:
         return None
-    token = match.group(1)
-    return None if _is_not_a_field(token) else token
+    name = match.group("name")
+    low = name.lower()
+    if low in _FILLER_NAMES or low in _WRAPPER_PREFIXES or low in _QUANTIFIERS:
+        return None
+    return name
+
+
+# "Each field must ...", "No field ...": a quantifier, not a name.
+_QUANTIFIERS = {"each", "every", "all", "any", "no", "a", "an", "one", "this", "that", "some"}
+
+
+# "equal to 99", "equals 99", "== 99" anywhere in the rule: the literal after
+# it is the expected value even when an earlier phrase ("must be an integer")
+# came first.
+_EQUAL_TO_RE = re.compile(r"(?:\bequal(?:s)?\s+to\b|\bequals\b|==)\s*", re.IGNORECASE)
+
+
+def _literal_after_equal_to(text: str) -> Optional[str]:
+    for match in _EQUAL_TO_RE.finditer(text):
+        quoted = _QUOTED_RE.match(text, match.end())
+        if quoted:
+            return quoted.group(1)
+        value = _unquoted_value_after(text, match.end())
+        if value is not None:
+            return value
+    return None
 
 
 def rule_field_and_value(rule: str) -> Tuple[Optional[str], Optional[str]]:
@@ -212,6 +261,9 @@ def rule_field_and_value(rule: str) -> Tuple[Optional[str], Optional[str]]:
                 target = token
                 break
 
+    if target is None and not spans:
+        target = _leading_named_field(field_text)
+
     if target is None and unquoted_value is not None and not spans:
         # Nothing dotted, nothing quoted — but the rule really does compare
         # against a value, so the word before the phrase is the field.
@@ -234,6 +286,8 @@ def rule_field_and_value(rule: str) -> Tuple[Optional[str], Optional[str]]:
             break
         if value is None:
             value = unquoted_value
+        if value is None:
+            value = _literal_after_equal_to(text)
     return target, value
 
 
@@ -375,6 +429,145 @@ def is_empty_value(value: Any) -> bool:
     if isinstance(value, str):
         return not value.strip()
     return isinstance(value, (list, dict)) and not value
+
+
+# --- "contains" rules ---------------------------------------------------------
+
+# "response.url contains 'name=alice'", "'url' must contain 'Bob'", "'tags'
+# should include 'admin'": a field named BEFORE the verb and a quoted value
+# right after it. The quoted value is the expected value, never a field.
+_CONTAINS_VERB_RE = re.compile(
+    r"\b(?:contains?|includes?)\b"
+    r"(?:\s+(?:the|a|an|value|string|substring|text|item|key|entry|element))*\s*(?=['\"])",
+    re.IGNORECASE,
+)
+_NEGATED_TAIL_RE = re.compile(r"(?:\bnot|\bnever|n't|\bcannot)(?:\s+(?:ever|always))?\s*$", re.IGNORECASE)
+
+
+def contains_rule(rule: str) -> Optional[Tuple[str, str]]:
+    """(field, value) for a "<field> contains '<value>'" rule, or None.
+
+    Negated wording ("must not contain the 'password' field") is an absence
+    rule, not this one. A rule with no field before the verb ("Response
+    must contain 'id'") keeps its presence reading.
+    """
+    text = str(rule)
+    for match in _CONTAINS_VERB_RE.finditer(text):
+        left = text[: match.start()]
+        if _NEGATED_TAIL_RE.search(left):
+            continue
+        quoted = _QUOTED_RE.match(text, match.end())
+        if not quoted:
+            continue
+        field, _value = rule_field_and_value(left)
+        if field:
+            return field, quoted.group(1)
+    return None
+
+
+# --- "each / every / all items" rules -------------------------------------------
+
+_EACH_RE = re.compile(
+    r"\b(?:each|every|all(?:\s+(?:of\s+)?the)?)\s+(?:[A-Za-z_]\w*\s+)?"
+    r"(?:items?|objects?|entry|entries|elements?|records?)(?:'s)?(?=\W|$)",
+    re.IGNORECASE,
+)
+
+
+def rule_applies_to_each_item(rule: str) -> bool:
+    """True for "each item ...", "every object's ...", "all entries ..."."""
+    return bool(_EACH_RE.search(str(rule)))
+
+
+_EACH_LIST_NAME_RE = re.compile(
+    r"\s+(?:in|of|from)\s+(?:the\s+)?['\"]?(?P<name>[A-Za-z_][\w.]*)['\"]?", re.IGNORECASE)
+
+
+def each_list_name(rule: str) -> Optional[str]:
+    """The list an "each item" rule names ("each item in data ..."), or None."""
+    text = str(rule)
+    match = _EACH_RE.search(text)
+    if not match:
+        return None
+    named = _EACH_LIST_NAME_RE.match(text, match.end())
+    if not named:
+        return None
+    name = named.group("name")
+    return unwrap_field_path(name) or (None if name.lower() in _WRAPPER_PREFIXES else name)
+
+
+EMPTY_LIST_REASON = "The list is empty, so there's nothing to check."
+NO_LIST_REASON = "This rule is about every item in a list, and Apitrek couldn't find the list."
+
+
+# --- values from the request that was sent --------------------------------------
+
+# "equal to the numeric ID supplied in the path", "matches the value supplied
+# in the query", "equals the request's id".
+_REQUEST_REF_RE = re.compile(
+    r"\b(?:equal(?:s)?(?:\s+to)?|==|match(?:es|ing)?|same\s+as)\s+(?:the\s+)?"
+    r"(?:(?P<desc>[\w' -]{0,40}?)\s+)?(?:(?:supplied|provided|passed|given|sent|used|specified)\s+)?"
+    r"(?:in|from|on|of)\s+the\s+(?:request(?:'s)?\s+)?"
+    r"(?P<where>path|url|route|query(?:\s+string)?|request)\b"
+    r"|\b(?:equal(?:s)?(?:\s+to)?|==|match(?:es|ing)?|same\s+as)\s+the\s+request's\s+(?P<desc2>[\w-]+)",
+    re.IGNORECASE,
+)
+
+REQUEST_VALUE_REASON = "Compares with a value from the request, which Apitrek couldn't read here."
+
+
+def request_value_reference(rule: str) -> Optional[Dict[str, str]]:
+    """{"where": "path"|"query"|"request", "desc": ...} when the rule compares
+    a field with a value from the request it was sent with, or None."""
+    match = _REQUEST_REF_RE.search(str(rule))
+    if not match:
+        return None
+    if match.group("desc2"):
+        return {"where": "request", "desc": match.group("desc2").lower()}
+    where = match.group("where").lower()
+    if where in ("url", "route"):
+        where = "path"
+    elif where.startswith("query"):
+        where = "query"
+    return {"where": where, "desc": (match.group("desc") or "").lower()}
+
+
+def request_value(ref: Dict[str, str], field: str, request_url: Optional[str]) -> Optional[str]:
+    """The value ``ref`` points at in the URL that was sent, or None.
+
+    Path: the last numeric segment, when the rule or field is about an ID.
+    Query: the parameter named like the field (its last segment).
+    """
+    if not request_url:
+        return None
+    parts = urlsplit(str(request_url))
+    leaf = str(field).rsplit(".", 1)[-1].lower()
+    where = ref["where"]
+    if where in ("query", "request"):
+        for name, value in parse_qsl(parts.query, keep_blank_values=True):
+            if name.lower() == leaf or (name.lower() in ref["desc"].split()):
+                return value
+    if where in ("path", "request"):
+        about_id = leaf == "id" or re.search(r"\b(?:id|numeric|number)\b", ref["desc"])
+        numeric = [unquote(s) for s in parts.path.split("/") if s.isdigit()]
+        if about_id and numeric:
+            return numeric[-1]
+    return None
+
+
+# "integer equal to 99", "integer userId == 1": the type and the value are
+# both checked.
+_TYPED_VALUE_RE = re.compile(
+    r"\b(string|number|integer|boolean)\b(?:\s+[A-Za-z_]\w*)?\s+(?:equal(?:s)?(?:\s+to)?|==)",
+    re.IGNORECASE,
+)
+
+
+def typed_value_word(rule: str) -> Optional[str]:
+    """The type word written next to an equality ("integer equal to 1")."""
+    text = _blank_spans(str(rule), [(m.start(), m.end()) for m in _QUOTED_RE.finditer(str(rule))])
+    match = _TYPED_VALUE_RE.search(text)
+    return match.group(1).lower() if match else None
 
 
 def unwrap_field_path(dotted: str) -> Optional[str]:
@@ -550,10 +743,21 @@ def status_code_rule(rule: str) -> Optional[Dict[str, Any]]:
     return {"codes": codes, "multi_case": multi_case}
 
 
+# "no 429 Too Many Requests response", "No 5xx errors", "no server errors".
+_NO_CODE_RE = re.compile(r"\bno\s+(?:http\s+)?(?:status\s+)?(?:code\s+)?" + _CODE_LIST, re.IGNORECASE)
+_NO_SERVER_ERRORS_RE = re.compile(r"\bno\s+server[ -]errors?\b", re.IGNORECASE)
+
+
 def negated_status_codes(rule: str) -> Optional[List[Any]]:
-    """Codes a rule says must NOT come back ("must not return 500"), or None."""
+    """Codes a rule says must NOT come back ("must not return 500", "no 429",
+    "No 5xx errors", "no server errors"), or None."""
     text = _blank_pattern(str(rule), _URL_RE)
     codes = _status_codes(text, _NEGATED_STATUS_RE)
+    for code in _status_codes(text, _NO_CODE_RE):
+        if code not in codes:
+            codes.append(code)
+    if _NO_SERVER_ERRORS_RE.search(text) and "5xx" not in codes:
+        codes.append("5xx")
     return codes or None
 
 
@@ -747,6 +951,11 @@ def _trim_clause(text: str) -> str:
 
 
 def _conditional_reason(lead: str, clause: str) -> str:
+    if lead == "unless":
+        return (
+            f"Doesn't apply once {_trim_clause(clause)}. Apitrek can't tell if this run "
+            "met that, so it wasn't checked."
+        )
     return (
         f"Only applies {lead} {_trim_clause(clause)}. Apitrek can't tell if this run "
         "met that, so it wasn't checked."
@@ -810,6 +1019,9 @@ def _split_top_level(text: str, sep: str) -> List[str]:
 
 def _field_tokens(part: str) -> List[str]:
     """Quoted names that read as fields (not the expected value)."""
+    contains = contains_rule(part)
+    if contains:
+        return [contains[0]]
     equality = _equality_span(part)
     names = []
     for match in _QUOTED_RE.finditer(part):
@@ -893,6 +1105,30 @@ def format_rule(rule: str, type_words) -> Optional[Dict[str, Any]]:
     named = _FORMAT_NAME_RE.search(text) or _VALID_NAME_RE.search(text)
     name = " ".join(named.group("name").split()) if named else "expected"
     return {"name": name, "pattern": None}
+
+
+# --- whole test cards ---------------------------------------------------------
+
+NOTHING_TO_CHECK_REASON = "Nothing to check: this test has no expected status or rules."
+
+
+def case_has_nothing_to_check(case: Dict[str, Any]) -> bool:
+    """True for a test card with no expected status and no validation rules."""
+    if not isinstance(case, dict) or case.get("rule"):
+        return False
+    expected = case.get("expected") or {}
+    status = case.get("expected_status")
+    if status is None:
+        status = expected.get("status_code")
+    return status in (None, "", []) and not expected.get("validation_rules")
+
+
+def borrowed_value_reason(case_id: Any) -> str:
+    """Why an assertion card using another test's request value isn't judged."""
+    return (
+        f"This value comes from {case_id}'s request, not the normal run. "
+        "See that test case for the real check."
+    )
 
 
 # --- export skip reasons ------------------------------------------------------

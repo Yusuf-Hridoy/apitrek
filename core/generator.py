@@ -5,11 +5,13 @@ Orchestrates prompt formatting, LLM calls, and JSON validation.
 import json
 import re
 from typing import Any, Dict, List, Optional
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from llm.mistral_client import MistralClient, MistralClientError, MistralTruncationError
 from llm.ai_router import AIRouter, AllProvidersFailedError
 from llm.prompt_templates import SYSTEM_PROMPT, build_user_prompt
 from core.analyzer import build_analysis_metadata
+from core.assertion_rules import contains_rule, rule_field_and_value
 from core.database import redact_body, redact_response_text, _is_sensitive_body_key
 from core.deterministic_generator import generate_deterministic_cases
 
@@ -432,6 +434,83 @@ def annotate_grounding(assertions: List[Dict[str, Any]], response: Any) -> List[
             a["grounded"] = False
             a["grounding"] = None
     return assertions
+
+
+def _request_values(url: Any, headers: Any, body: Any) -> set:
+    """Every value a request carries: query values, path segments, header
+    values and body leaves, as trimmed text. Kept in memory only."""
+    values: set = set()
+    if isinstance(url, str) and url:
+        parts = urlsplit(url)
+        for _name, value in parse_qsl(parts.query, keep_blank_values=True):
+            values.add(value.strip())
+        for segment in parts.path.split("/"):
+            if segment:
+                values.add(unquote(segment).strip())
+    if isinstance(headers, dict):
+        for value in headers.values():
+            values.add(str(value).strip())
+
+    def leaves(node: Any) -> None:
+        if isinstance(node, dict):
+            for v in node.values():
+                leaves(v)
+        elif isinstance(node, list):
+            for v in node:
+                leaves(v)
+        elif node is not None:
+            values.add(_as_text(node).strip())
+
+    leaves(body)
+    return values
+
+
+def _as_text(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def flag_borrowed_values(
+    result: Dict[str, Any],
+    endpoint: str,
+    headers: Optional[Dict[str, Any]] = None,
+    body: Any = None,
+) -> None:
+    """Mark assertions whose expected value only exists in a test case's own
+    request ("args.name == 'Bob'" when only TC-POS-01 sends name=Bob).
+
+    The assertion card runs the normal request, so comparing it with that
+    value would be a false FAIL. Such an assertion gets
+    ``uses_request_of = "<case id>"``; the runner and the exports then leave
+    it unchecked and point at that test case. Values the normal request also
+    sends are not flagged.
+    """
+    baseline = _request_values(endpoint, headers, body)
+    cases = []
+    for key in ("positive_test_cases", "negative_test_cases", "edge_cases"):
+        for case in result.get(key) or []:
+            if not isinstance(case, dict) or not case.get("id"):
+                continue
+            req = case.get("request") if isinstance(case.get("request"), dict) else {}
+            cases.append((case["id"], _request_values(
+                req.get("endpoint") or endpoint, req.get("headers"), req.get("body"),
+            )))
+    for assertion in result.get("assertions") or []:
+        if not isinstance(assertion, dict) or not assertion.get("rule"):
+            continue
+        rule = str(assertion["rule"])
+        contains = contains_rule(rule)
+        value = contains[1] if contains else rule_field_and_value(rule)[1]
+        if value is None or not str(value).strip():
+            continue
+        value = str(value).strip()
+        if value in baseline:
+            continue
+        for case_id, values in cases:
+            if value in values:
+                assertion["uses_request_of"] = case_id
+                break
 
 
 def _safe_error_response(error_message: str) -> Dict[str, Any]:

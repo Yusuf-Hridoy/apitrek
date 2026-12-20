@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.generator import generate_test_cases
+from core.generator import flag_borrowed_values, generate_test_cases
 from core.auth_check import classify_auth, is_auth_test
 from core.live_fetcher import (
     fetch_api_response, fetch_with_status, InvalidTargetError, LiveFetchError,
@@ -72,6 +72,7 @@ def _cases_for_db(result: Dict[str, Any]) -> list:
                 "grounded": assertion.get("grounded", False),
                 "grounding": assertion.get("grounding"),
                 "stability": assertion.get("stability"),
+                "uses_request_of": assertion.get("uses_request_of"),
             },
             "severity": assertion.get("severity"),
             "grounded": assertion.get("grounded", False),
@@ -120,12 +121,28 @@ class GenerateRequest(BaseModel):
     })
 
 
+GENERATE_FAILED_MESSAGE = "Generate didn't work this time. Try again."
+
+
 @router.post("/generate-tests")
 @limiter.limit(LIMIT_GENERATE)
 def generate_tests(request: Request, response: Response, payload: GenerateRequest) -> Dict[str, Any]:
     """
     Generate structured API test cases using the Phase 1 AI engine.
+
+    An unexpected error is logged (type and message) and answered with a
+    plain 500 the browser can show, never a bare crash.
     """
+    try:
+        return _generate_tests(request, response, payload)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Generate failed: %s: %s", type(e).__name__, e)
+        raise HTTPException(status_code=500, detail=GENERATE_FAILED_MESSAGE)
+
+
+def _generate_tests(request: Request, response: Response, payload: GenerateRequest) -> Dict[str, Any]:
     if not payload.endpoint or not payload.endpoint.strip():
         raise HTTPException(status_code=422, detail="Endpoint is required.")
 
@@ -212,6 +229,10 @@ def generate_tests(request: Request, response: Response, payload: GenerateReques
     for i, assertion in enumerate(result.get("assertions") or [], start=1):
         if isinstance(assertion, dict) and not assertion.get("id"):
             assertion["id"] = f"TC-AST-{i:02d}"
+
+    # An assertion whose value only one test case's request sends can't be
+    # checked on the normal run (it would fail falsely); flag it.
+    flag_borrowed_values(result, endpoint, payload.headers, payload.request_body)
 
     # expose the fetched response so exporters can build schema-driven assertions
     if sample_response is not None:

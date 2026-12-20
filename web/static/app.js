@@ -383,7 +383,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const { data } = await readBody(res);
 
             if (!res.ok || !data) {
-                showError(serverErrorMessage(res, data));
+                // Never fall back silently to the empty state: the message
+                // stays until it is dismissed.
+                showError(generateErrorMessage(data), { sticky: true });
                 setLoading(false);
                 return;
             }
@@ -404,7 +406,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showToast(`✅ ${totalCases} test cases generated`, 'success');
             loadHistory();
         } catch (err) {
-            showError(NETWORK_FAILURE_MESSAGE);
+            showError(NETWORK_FAILURE_MESSAGE, { sticky: true });
         } finally {
             setLoading(false);
         }
@@ -2352,6 +2354,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     grounded: stored.grounded === true || tc.grounded === true,
                     grounding: stored.grounding || null,
                     stability: stored.stability || null,
+                    uses_request_of: stored.uses_request_of || null,
                 });
                 return;
             }
@@ -2581,7 +2584,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function showError(msg) {
+    function showError(msg, options) {
         errorMessage.textContent = msg;
         errorSection.classList.remove('hidden');
         // Scroll the banner into view: on a long page the message would
@@ -2590,7 +2593,18 @@ document.addEventListener('DOMContentLoaded', () => {
             errorSection.scrollIntoView({ block: 'nearest' });
         }
         clearTimeout(errorTimer);
-        errorTimer = setTimeout(hideError, 8000);
+        errorSection.dataset.sticky = options && options.sticky ? '1' : '';
+        if (!errorSection.dataset.sticky) errorTimer = setTimeout(hideError, 8000);
+    }
+
+    const GENERATE_FAILED_MESSAGE = "Generate didn't work this time. Try again.";
+
+    // Any non-OK /generate-tests reply: the server's detail when it sent
+    // one, otherwise one plain message.
+    function generateErrorMessage(data) {
+        const detail = data && data.detail;
+        if (typeof detail === 'string' && detail.trim()) return detail;
+        return GENERATE_FAILED_MESSAGE;
     }
 
     // Read a response body without ever throwing: a host that is waking up or
@@ -2635,7 +2649,7 @@ document.addEventListener('DOMContentLoaded', () => {
     errorDismiss.addEventListener('click', hideError);
     errorSection.addEventListener('mouseenter', () => clearTimeout(errorTimer));
     errorSection.addEventListener('mouseleave', () => {
-        if (!errorSection.classList.contains('hidden')) {
+        if (!errorSection.classList.contains('hidden') && !errorSection.dataset.sticky) {
             clearTimeout(errorTimer);
             errorTimer = setTimeout(hideError, 8000);
         }

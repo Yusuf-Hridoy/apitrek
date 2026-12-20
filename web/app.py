@@ -2,6 +2,7 @@
 FastAPI entry point for the Smart API Testing Assistant web UI.
 """
 import hashlib
+import os
 import sys
 from pathlib import Path
 
@@ -128,3 +129,13 @@ async def index(request: Request):
         html,
         headers={"Cache-Control": "no-store, max-age=0"},
     )
+
+
+@app.get("/api/version")
+async def version() -> dict:
+    """Which build is live: the deployed commit (back end) and the asset
+    hash (front end), so a back-end-only deploy can be confirmed too."""
+    return {
+        "commit": os.getenv("RENDER_GIT_COMMIT") or "local",
+        "assets": _asset_version(),
+    }

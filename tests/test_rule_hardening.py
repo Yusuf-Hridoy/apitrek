@@ -114,7 +114,7 @@ def test_compound_parts_keep_their_own_messages():
 
 CARD_NOT_VERIFIABLE = [
     e["rule"] for e in CORPUS
-    if e["is_assertion_card"] and e["expected"] == "not_verifiable"
+    if e.get("is_assertion_card") and e["expected"] == "not_verifiable"
 ]
 SAMPLE = {"id": 1, "email": "Sincere@april.biz", "name": "Leanne Graham"}
 
