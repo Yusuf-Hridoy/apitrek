@@ -12,10 +12,12 @@ Live test round 6: what the rule corpus can't show, and export parity.
 """
 import ast
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qsl, urlsplit
@@ -293,6 +295,13 @@ CASES.forEach(function (c) {
 });
 console.log(JSON.stringify(wrong));
 """
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    # From a file: the script is too long for a command-line argument on Linux.
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
+        f.write(script)
+        path = f.name
+    try:
+        out = subprocess.run(["node", path], capture_output=True, text=True, timeout=60)
+    finally:
+        os.unlink(path)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout) == []
