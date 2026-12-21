@@ -4,8 +4,12 @@ Endpoint: https://api.example.com/items/1
 Method: GET
 """
 
-import requests
+import json
+import re
+from urllib.parse import parse_qsl, urlsplit
+
 import pytest
+import requests
 
 ENDPOINT = 'https://api.example.com/items/1'
 HTTP_METHOD = 'GET'
@@ -32,6 +36,162 @@ def _make_request(method, url, json=None, headers=None):
     else:
         raise ValueError(f"Unsupported HTTP method: {method}")
 
+_WRAPPERS = ("response", "resp", "res", "body", "json", "responsebody")
+
+
+def _json(response):
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
+def _walk(node, parts):
+    for part in parts:
+        if isinstance(node, list):
+            node = node[0] if node and isinstance(node[0], dict) else None
+        if not isinstance(node, dict) or part not in node:
+            return False, None
+        node = node[part]
+    return True, node
+
+
+def _get(data, path):
+    """A dotted path as Apitrek reads it: as written, then without a
+    response./body./json. wrapper; a list is read through its first item."""
+    parts = path.split(".")
+    found, value = _walk(data, parts)
+    if not found and len(parts) > 1 and parts[0].lower() in _WRAPPERS:
+        found, value = _walk(data, parts[1:])
+    return found, value
+
+
+def _as_text(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    return str(value)
+
+
+def _same(actual, expected):
+    """Apitrek's value comparison: as text, booleans and numbers loosely."""
+    a, e = _as_text(actual).strip(), str(expected).strip()
+    if a == e:
+        return True
+    words = ("true", "false", "null", "none")
+    if a.lower() in words or e.lower() in words:
+        return a.lower() == e.lower() or {a.lower(), e.lower()} == {"null", "none"}
+    try:
+        return float(a) == float(e)
+    except ValueError:
+        return False
+
+
+def _is_type(value, word):
+    if word in ("integer", "number") and isinstance(value, bool):
+        return False
+    kinds = {"string": str, "number": (int, float), "integer": int, "boolean": bool,
+             "array": list, "object": dict}
+    return isinstance(value, kinds[word])
+
+
+def _status_in(status, codes):
+    for code in codes:
+        if isinstance(code, str) and code.endswith("xx"):
+            if len(str(status)) == 3 and str(status)[0] == code[0]:
+                return True
+        elif status == code:
+            return True
+    return False
+
+
+def _header(response, name):
+    for key, value in response.headers.items():
+        if str(key).lower() == str(name).lower():
+            return True, str(value)
+    return False, None
+
+
+def _has_key(data, key):
+    """True when key appears at any depth: dicts recursively, every list item."""
+    if isinstance(data, dict):
+        return key in data or any(_has_key(v, key) for v in data.values())
+    if isinstance(data, list):
+        return any(_has_key(v, key) for v in data)
+    return False
+
+
+def _find_list(data, path):
+    if isinstance(data, list):
+        return data, path
+    segments = str(path).split(".")
+    current = data
+    for i, segment in enumerate(segments):
+        if not isinstance(current, dict) or segment not in current:
+            return None
+        current = current[segment]
+        if isinstance(current, list):
+            return current, ".".join(segments[i + 1:])
+    return None
+
+
+def _body_texts(data, response):
+    if data is None:
+        return [response.text or ""]
+    if isinstance(data, str):
+        return [data]
+    return [json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+            json.dumps(data, ensure_ascii=False)]
+
+
+def _media(value):
+    media, _, params = str(value).partition(";")
+    return media.strip().lower(), re.sub(r"\s+", "", params).lower()
+
+
+def _content_type_ok(actual, expected):
+    want, got = _media(expected), _media(actual)
+    return want[0] == got[0] and (not want[1] or want[1] == got[1])
+
+
+def _url_key(url):
+    parts = urlsplit(str(url).strip())
+    return (parts.scheme.lower(), parts.netloc.lower(), parts.path or "/",
+            tuple(sorted(parse_qsl(parts.query, keep_blank_values=True))))
+
+
+def _same_url(actual, sent):
+    if not isinstance(actual, str):
+        return False
+    return actual.strip() == sent.strip() or _url_key(actual) == _url_key(sent)
+
+
+def _compare(value, op, n):
+    return {">=": value >= n, "<=": value <= n, "==": value == n,
+            ">": value > n, "<": value < n}[op]
+
+
+def _optional(check):
+    """A card's rule Apitrek can't fully check doesn't decide the card."""
+    try:
+        check()
+    except pytest.skip.Exception:
+        pass
+
+
+def _check_each(items, check):
+    """Run check(found, value) on every item: the first failure fails; a
+    skip is kept until every item was checked."""
+    skipped = None
+    for item, found, value in items:
+        try:
+            check(found, value)
+        except pytest.skip.Exception as e:
+            skipped = skipped or str(e)
+    if skipped:
+        pytest.skip(skipped)
+
 
 # --- Positive Test Cases ---
 
@@ -49,10 +209,8 @@ def test_negative_not_found_404():
 
 # --- Assertions ---
 
-@pytest.mark.skip(reason="Not mechanically verifiable from the sample response — requires a scenario-specific request or manual review.")
 def test_assertion_response_status_code_is_200():
     """[high] status_code: Response status code is 200"""
-    # This assertion describes a condition that cannot be confirmed
-    # against a single baseline response. Verify manually or supply
-    # a scenario request. (Marked unverified in Apitrek.)
-    pass
+    response = _make_request(HTTP_METHOD, ENDPOINT)
+    data = _json(response)
+    assert _status_in(response.status_code, [200])

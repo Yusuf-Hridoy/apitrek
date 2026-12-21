@@ -22,6 +22,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from core.assertion_rules import (
+    REQUEST_URL_REASON,
+    _conditional_reason,
+    each_type_pairs,
+    request_url_rule,
+    urls_match,
     BAD_INPUT_ON_CARD_REASON,
     SCHEMA_REASON,
     SCHEMA_WORDS,
@@ -146,6 +151,91 @@ def _needs_load_tool(test_case: Dict[str, Any], expected_codes: List[int]) -> bo
     if not expected_codes or not set(expected_codes) <= _LOAD_ONLY_CODES:
         return False
     return bool(_LOAD_WORDS_RE.search(text))
+
+
+# A card about a server that misbehaves (broken JSON, an upstream failure)
+# can't be reproduced by one normal request.
+_MISBEHAVE_WORDS_RE = re.compile(
+    r"\bmalformed\s+(?:json\s+)?response|\binvalid\s+json\s+response|\bserver\s+returns\b|"
+    r"\bserver\s+error\s+simulation|\bsimulat|\bmock|\bupstream\s+failure|\bdependency\s+down|"
+    r"\bpartial\s+response|\btruncated\s+response|\bcorrupted\s+response",
+    re.IGNORECASE,
+)
+MISBEHAVING_SERVER_REASON = (
+    "This test needs the server to misbehave (for example, send broken JSON), which one "
+    "normal request can't cause. Check it with a mock server."
+)
+OWN_LOGIN_REASON = (
+    "This test needs its own login header, and Apitrek doesn't send made-up tokens. "
+    "Add a real token in Request Headers to run it."
+)
+
+
+def _needs_misbehaving_server(test_case: Dict[str, Any], expected_codes: List[int]) -> bool:
+    """True for a card about broken JSON, a mock or an upstream failure, or
+    one that expects only 5xx codes."""
+    if test_case.get("rule"):
+        return False
+    text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
+    if _MISBEHAVE_WORDS_RE.search(text):
+        return True
+    codes = [c for c in (expected_codes or []) if isinstance(c, int)]
+    if codes and all(500 <= c < 600 for c in codes):
+        # A load card expecting 503 keeps the load-tool message.
+        return not _needs_load_tool(test_case, expected_codes)
+    return False
+
+
+def _scenario_reason(test_case: Dict[str, Any], expected_codes: List[int]) -> Optional[str]:
+    """Why a card can't be judged on one normal request, from what it says
+    it tests. Burst, concurrent and timeout cards get the load-tool message
+    first ("Client timeout simulation" is a timeout case)."""
+    if test_case.get("rule"):
+        return None
+    card_text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
+    if _ALWAYS_LOAD_WORDS_RE.search(card_text):
+        return LOAD_TEST_REASON
+    if _needs_misbehaving_server(test_case, expected_codes):
+        return MISBEHAVING_SERVER_REASON
+    if _needs_load_tool(test_case, expected_codes):
+        return LOAD_TEST_REASON
+    return None
+
+
+def card_skip_reason(
+    test_case: Dict[str, Any],
+    endpoint: str,
+    method: str,
+    sample_etag: Optional[str] = None,
+) -> Optional[str]:
+    """Why an exported card must be a skip: the same reasons the runner gives
+    Needs review before reading any reply (load, a misbehaving server, a
+    made-up login header, a made-up ETag, a "long" input that isn't). The
+    export has no real login, so a card with its own credential header is
+    always a skip, never a request with a placeholder token."""
+    codes = _normalize_expected_status(_get_expected_status(test_case)) or []
+    reason = _scenario_reason(test_case, codes)
+    if reason:
+        return reason
+    url, _method, req_headers, req_body, _notes, _creds = _build_request(
+        test_case, endpoint, method, None, None)
+    if dropped_credential_headers(test_case, req_headers):
+        return OWN_LOGIN_REASON
+    return _unmet_condition_reason(test_case, codes, url, req_headers, req_body, sample_etag)
+
+
+def dropped_credential_headers(test_case: Dict[str, Any], sent_headers: Dict[str, Any]) -> List[str]:
+    """Credential headers the case's own request carries that weren't sent
+    (a made-up token Apitrek drops)."""
+    request = test_case.get("request")
+    if not isinstance(request, dict):
+        return []
+    case_headers = request.get("headers") or {}
+    if not isinstance(case_headers, dict):
+        return []
+    sent = {str(k).lower() for k in (sent_headers or {})}
+    return [str(k) for k, v in case_headers.items()
+            if v not in (None, "") and _is_sensitive_header(k) and str(k).lower() not in sent]
 
 
 MADE_UP_ETAG_REASON = (
@@ -338,10 +428,24 @@ def _check_whole_part(
     )
     if not verifiable:
         return ok, detail, verifiable
-    leftover = leftover_text(rule, names)
+    # Only the words of the check that ran count as used: a status check
+    # never uses the words of a field check it didn't run.
+    checked = "status" if detail.startswith(("Expected HTTP", "Expected anything but HTTP")) \
+        else "field"
+    leftover = leftover_text(rule, names, checked)
     if leftover is not None:
+        # "once threshold exceeded": what's left is a condition, not a
+        # second check.
+        condition = _LEFTOVER_CONDITION_RE.match(leftover)
+        if condition:
+            return False, _conditional_reason(
+                condition.group("lead").lower(), condition.group("rest")), False
         return False, partly_checked_reason(detail, leftover), False
     return ok, detail, verifiable
+
+
+_LEFTOVER_CONDITION_RE = re.compile(
+    r"^(?P<lead>once|after|when|whenever|if|until)\s+(?P<rest>\S.*)$", re.IGNORECASE)
 
 
 def _check_rule_part(
@@ -398,6 +502,26 @@ def _check_rule_part(
     if media is not None:
         names.append(media)
         return _check_content_type(response_headers, media)
+
+    # "each item contains integer postId, integer id, string name": every
+    # type goes with its own field, on every item.
+    pairs = each_type_pairs(rule)
+    if pairs is not None:
+        names.extend(p["field"] for p in pairs)
+        return _check_type_pairs(response_data, rule, pairs)
+
+    # "url field matches request URL": the URL that was really sent.
+    url_field = request_url_rule(rule)
+    if url_field is not None:
+        names.append(url_field)
+        if not request_url:
+            return False, REQUEST_URL_REASON, False
+        found, value = resolve_field_path(response_data, url_field)
+        if not found:
+            return False, f"field '{url_field}' MISSING", True
+        if urls_match(value, request_url):
+            return True, f"field '{url_field}' matches the request URL", True
+        return False, f"field '{url_field}' doesn't match the request URL", True
 
     # "response.args contains only name and age", "contains the keys a, b".
     keys = keys_rule(rule)
@@ -778,6 +902,35 @@ def _looks_like_http_date(text: str) -> bool:
         return False
 
 
+def _check_type_pairs(data: Any, rule: str, pairs: List[Dict[str, Any]]) -> Tuple[bool, str, bool]:
+    located = _find_list(data, "")
+    list_name = each_list_name(rule)
+    if located is None and list_name:
+        found_list, items = resolve_field_path(data, list_name)
+        if found_list and isinstance(items, list):
+            located = items, ""
+    if located is None:
+        return False, NO_LIST_REASON, False
+    items = located[0]
+    if not items:
+        return False, EMPTY_LIST_REASON, False
+    for i, item in enumerate(items):
+        for pair in pairs:
+            field = pair["field"]
+            if not isinstance(item, dict) or field not in item:
+                return False, f"item {i}: field '{field}' MISSING", True
+            value = item[field]
+            if pair["type"] and not _type_matches(value, pair["type"]):
+                kind = "null" if value is None else type(value).__name__
+                return False, f"item {i}: {field} is {kind}, expected {pair['type']}", True
+            fmt = pair["format"]
+            if fmt and not (isinstance(value, str) and fmt["pattern"].match(value)):
+                return False, f"item {i}: {field} is not a valid {fmt['name']}", True
+    listed = ", ".join(
+        f"{p['field']} {p['type'] or 'valid ' + p['format']['name']}" for p in pairs)
+    return True, f"all {len(items)} items: {listed}", True
+
+
 def _check_json_shape(data: Any, shape: str) -> Tuple[bool, str, bool]:
     want = list if shape == "array" else dict
     kind = {list: "array", dict: "object", str: "text", type(None): "empty"}.get(type(data), type(data).__name__)
@@ -1134,8 +1287,9 @@ def execute_test_case(
     outcome = "failed"
     url = endpoint
     req_method = (method or "GET").upper()
-    load_test = _needs_load_tool(test_case, expected_codes)
-    unjudged_reason = LOAD_TEST_REASON if load_test else None
+    # Burst, concurrent and timeout cards get the load-tool message first
+    # ("Client timeout simulation" is a timeout case).
+    unjudged_reason = _scenario_reason(test_case, expected_codes)
 
     start = time.perf_counter()
     try:
@@ -1150,6 +1304,10 @@ def execute_test_case(
                 req_method, url, req_headers, req_body, test_credentials
             ),
         })
+        if unjudged_reason is None and dropped_credential_headers(test_case, req_headers):
+            # The test is about its own token; judging the request without
+            # it would judge a different test.
+            unjudged_reason = OWN_LOGIN_REASON
         if unjudged_reason is None:
             unjudged_reason = _unmet_condition_reason(
                 test_case, expected_codes, url, req_headers, req_body, sample_etag)
@@ -1188,10 +1346,17 @@ def execute_test_case(
             # One request can't show a burst or a timeout, and a test that
             # didn't send its condition can't show its result: the reply is
             # recorded, the status isn't judged.
-            for entry in assertion_results:
-                if entry.get("kind") != "info" and "verifiable" not in entry:
-                    entry["verifiable"] = False
-                    entry["detail"] = f"{entry['detail']} · {unjudged_reason}"
+            judged = [e for e in assertion_results
+                      if e.get("kind") != "info" and "verifiable" not in e]
+            for entry in judged:
+                entry["verifiable"] = False
+                entry["detail"] = f"{entry['detail']} · {unjudged_reason}"
+            if not judged:
+                # No status to attach the reason to ("client_timeout").
+                assertion_results.append({
+                    "assertion": "Not judged", "passed": False,
+                    "detail": unjudged_reason, "verifiable": False,
+                })
 
         expected = test_case.get("expected") or {}
         for rule in expected.get("validation_rules") or []:

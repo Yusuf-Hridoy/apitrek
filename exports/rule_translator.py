@@ -1,0 +1,1009 @@
+"""
+Turn one free-text rule into export checks, the way the live checker reads it.
+
+The live runner (``core.test_executor._run_assertion_rule``) and the exports
+must agree: a rule the app can verify becomes a real check, a rule the app
+calls not verifiable becomes a skip with the app's own reason. Both use the
+parsers in ``core.assertion_rules``, in the same order as the runner.
+
+``plan_rule`` reads the rule once and returns a plan (plain JSON data):
+
+    {"skip": "<reason>"}                         nothing in it can be checked
+    {"condition": {...} | None, "parts": [...]}  checks, run in order
+
+Each part is either ``{"kind": "skip", "reason": ...}`` or one check. The
+pytest exporter turns a plan into readable asserts (``pytest_lines``); the
+Postman exporter runs the same plan with a small evaluator (``postman_lines``).
+A part that can't be checked becomes a skip after the other parts' asserts,
+so a failing part still fails first — as in the app.
+"""
+import json
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from core.assertion_rules import (
+    AMBIGUOUS_COMPOUND_REASON,
+    EMPTY_LIST_REASON,
+    ERROR_CODE_ON_CARD_REASON,
+    MULTI_CASE_STATUS_REASON,
+    NO_LIST_REASON,
+    REQUEST_URL_REASON,
+    REQUEST_VALUE_REASON,
+    SCHEMA_REASON,
+    SCHEMA_WORDS,
+    _EACH_RE,
+    _conditional_reason,
+    bad_input_reason,
+    body_text_rule,
+    codes_text,
+    condition_skip_reason,
+    contains_rule,
+    content_type_rule,
+    count_rule,
+    each_item_field,
+    each_list_name,
+    each_type_pairs,
+    failure_scenario_reason,
+    format_rule,
+    inline_condition_reason,
+    is_error_code,
+    json_shape_rule,
+    keys_rule,
+    leftover_text,
+    negated_status_codes,
+    normalize_rule,
+    number_rule,
+    request_condition,
+    request_condition_reason,
+    request_url_rule,
+    request_value,
+    request_value_reference,
+    rule_applies_to_each_item,
+    rule_checks_value,
+    rule_field_and_value,
+    rule_forbids_control_chars,
+    rule_implies_absence,
+    rule_negates_field_value,
+    rule_requires_non_empty,
+    split_rule,
+    status_code_rule,
+    status_condition,
+    typed_value_word,
+    unquoted_named_target,
+    unwrap_field_path,
+)
+
+NOT_VERIFIABLE_REASON = "Rule not mechanically verifiable — manual review recommended"
+_TYPE_ORDER = ("string", "number", "integer", "boolean", "array", "object")
+_SIGNED_INTEGER_RE = re.compile(r"\b(non-?negative|positive)\s+integer\b")
+_LEFTOVER_CONDITION_RE = re.compile(
+    r"^(?P<lead>once|after|when|whenever|if|until)\s+(?P<rest>\S.*)$", re.IGNORECASE)
+
+
+def _skip(reason: str) -> Dict[str, Any]:
+    return {"kind": "skip", "reason": reason}
+
+
+def _leftover_reason(leftover: str) -> str:
+    condition = _LEFTOVER_CONDITION_RE.match(leftover)
+    if condition:
+        return _conditional_reason(condition.group("lead").lower(), condition.group("rest"))
+    return f'Not checked: "{leftover}". So this rule needs a manual look.'
+
+
+# --- planning -------------------------------------------------------------------
+
+def plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str] = None,
+              stability: Optional[dict] = None) -> Dict[str, Any]:
+    """The checks a rule needs, in the live checker's reading (see module doc).
+
+    ``stability`` (the repeat-call comparison) marks a field that was missing
+    in some calls, or sits in a list that was empty in some calls, as
+    optional: when it's absent the export skips instead of failing."""
+    plan = _plan_rule(rule, assertion_card, request_url)
+    if stability and stability.get("ran") and "parts" in plan:
+        for part in plan["parts"]:
+            spec = part.get("spec")
+            if spec and _is_flaky_path(spec["target"], stability):
+                spec["optional"] = True
+    return plan
+
+
+def _is_flaky_path(target: str, stability: dict) -> bool:
+    fields = stability.get("fields") or {}
+    path = (unwrap_field_path(target) or target).split(".")
+    for i in range(1, len(path) + 1):
+        info = fields.get(".".join(path[:i])) or {}
+        if info.get("status") == "flaky" and info.get("kind") in ("missing_sometimes", "empty_sometimes"):
+            return True
+    return False
+
+
+STABILITY_SKIP = "This field was missing in some calls (stability check), so it isn't required."
+
+
+def _plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str]) -> Dict[str, Any]:
+    text = normalize_rule(rule)
+    condition = None
+    found = status_condition(text)
+    if found is not None:
+        condition = {"codes": found["codes"], "label": found["label"]}
+        text = found["rest"]
+    else:
+        req = request_condition(text)
+        if req is not None:
+            return {"skip": request_condition_reason(req)}
+    for reason in (inline_condition_reason(text), failure_scenario_reason(text, assertion_card)):
+        if reason is not None:
+            return {"skip": reason}
+    whole = status_code_rule(text)
+    if whole is not None and whole["multi_case"]:
+        return {"skip": MULTI_CASE_STATUS_REASON}
+    error_only = whole is not None and all(is_error_code(c) for c in whole["codes"])
+    if assertion_card and not error_only:
+        reason = bad_input_reason(text)
+        if reason is not None:
+            return {"skip": reason}
+    parts = split_rule(text)
+    if parts is None:
+        return {"skip": AMBIGUOUS_COMPOUND_REASON}
+    planned = [_plan_part(p, assertion_card, condition is not None, request_url) for p in parts]
+    if all(p["kind"] == "skip" for p in planned):
+        return {"skip": " · ".join(dict.fromkeys(p["reason"] for p in planned))}
+    return {"condition": condition, "parts": planned}
+
+
+def _plan_part(rule: str, assertion_card: bool, conditional: bool,
+               request_url: Optional[str]) -> Dict[str, Any]:
+    names: List[Any] = []
+    part = _plan_check(rule, assertion_card, conditional, request_url, names)
+    if part["kind"] == "skip":
+        return part
+    checked = "status" if part["kind"] == "status" else "field"
+    leftover = leftover_text(rule, names, checked)
+    if leftover is not None:
+        return _skip(_leftover_reason(leftover))
+    return part
+
+
+def _plan_check(rule: str, assertion_card: bool, conditional: bool,
+                request_url: Optional[str], names: List[Any]) -> Dict[str, Any]:
+    """One check, in the order of ``core.test_executor._check_rule_part``."""
+    each_phrase = _EACH_RE.search(rule)
+    lowered = (rule[: each_phrase.start()] + " " + rule[each_phrase.end():]).lower() \
+        if each_phrase else rule.lower()
+
+    negated = negated_status_codes(rule)
+    if negated is not None:
+        return {"kind": "status", "codes": negated, "negated": True}
+    status = status_code_rule(rule)
+    if status is not None:
+        codes = status["codes"]
+        if assertion_card and all(is_error_code(c) for c in codes):
+            return _skip(ERROR_CODE_ON_CARD_REASON.format(codes=codes_text(codes)))
+        return {"kind": "status", "codes": codes, "negated": False}
+
+    shape = json_shape_rule(rule)
+    if shape is not None:
+        return {"kind": "shape", "shape": shape}
+    media = content_type_rule(rule)
+    if media is not None:
+        names.append(media)
+        return {"kind": "content_type", "media": media}
+    pairs = each_type_pairs(rule)
+    if pairs is not None:
+        names.extend(p["field"] for p in pairs)
+        return {"kind": "type_pairs", "list_name": each_list_name(rule), "pairs": [
+            {"field": p["field"], "type": p["type"],
+             "format": p["format"]["name"] if p["format"] else None,
+             "pattern": p["format"]["pattern"].pattern if p["format"] else None}
+            for p in pairs]}
+    url_field = request_url_rule(rule)
+    if url_field is not None:
+        names.append(url_field)
+        if not request_url:
+            return _skip(REQUEST_URL_REASON)
+        return {"kind": "request_url", "field": url_field, "url": request_url}
+    keys = keys_rule(rule)
+    if keys is not None:
+        names.extend([keys["field"]] + keys["names"])
+        return {"kind": "keys", "field": keys["field"], "names": keys["names"],
+                "exact": keys["exact"]}
+    body_text = body_text_rule(rule)
+    if body_text is not None:
+        names.append(body_text[0])
+        return {"kind": "body_text", "text": body_text[0], "negated": body_text[1]}
+    count = count_rule(rule)
+    if count is not None and count["field"] is None:
+        return {"kind": "count_top", "count": count}
+
+    contains = contains_rule(rule)
+    number = number_rule(rule) if count is None else None
+    if count is not None:
+        target, expected_value, contains_value = count["field"], None, None
+    elif number is not None:
+        target, expected_value, contains_value = number["field"], None, None
+    elif contains is not None:
+        target, contains_value = contains
+        expected_value = None
+    else:
+        contains_value = None
+        target, expected_value = rule_field_and_value(rule)
+    if target is None and conditional:
+        target = unquoted_named_target(rule)
+    if target is None and each_phrase:
+        target = each_item_field(rule)
+    if target is None:
+        return _skip(NOT_VERIFIABLE_REASON)
+    names.extend([target, expected_value, contains_value])
+    wants_absent = rule_implies_absence(rule)
+
+    request_ref = None
+    if expected_value is None and contains_value is None:
+        ref = request_value_reference(rule)
+        if ref is not None:
+            sent = request_value(ref, unwrap_field_path(target) or target, request_url)
+            if sent is None:
+                return _skip(REQUEST_VALUE_REASON)
+            expected_value, request_ref = sent, ref["where"]
+
+    unwrapped = unwrap_field_path(target) or target
+    segments = unwrapped.split(".")
+    fmt = format_rule(rule, _TYPE_ORDER)
+    sign = _SIGNED_INTEGER_RE.search(lowered)
+    spec = {
+        "target": target,
+        "absent": wants_absent,
+        "count": count,
+        "number": number,
+        "contains": contains_value,
+        "expected": expected_value,
+        "request_ref": request_ref,
+        "typed": typed_value_word(rule) if expected_value is not None else None,
+        "checks_value": rule_checks_value(rule, expected_value) or contains_value is not None,
+        "non_empty": rule_requires_non_empty(rule),
+        "control": rule_forbids_control_chars(rule),
+        "negates_value": rule_negates_field_value(rule),
+        "format": None if fmt is None else {
+            "name": fmt["name"], "pattern": fmt["pattern"].pattern if fmt["pattern"] else None},
+        "signed": None if not sign else ("non-negative" if sign.group(1).startswith("non")
+                                         else "positive"),
+        "type_word": next((w for w in _TYPE_ORDER if w in lowered), None),
+        "schema_word": segments[0].lower() in SCHEMA_WORDS,
+    }
+
+    if segments == ["headers"]:
+        name = _named_header(rule, target)
+        if name is not None:
+            names.append(name)
+            return {"kind": "named_header", "name": name, "absent": wants_absent}
+    if rule_applies_to_each_item(rule) and not wants_absent:
+        return {"kind": "each", "spec": spec, "unwrapped": unwrapped,
+                "list_name": each_list_name(rule)}
+    if len(segments) > 1 and segments[0].lower() == "headers":
+        return {"kind": "header_path", "spec": spec, "header": ".".join(segments[1:])}
+    if "header" in lowered:
+        return {"kind": "header", "name": target, "spec": spec}
+    if wants_absent and len(segments) == 1 and "[" not in unwrapped:
+        return {"kind": "absent_deep", "key": unwrapped, "target": target}
+    return {"kind": "field", "spec": spec}
+
+
+_NAMED_HEADER_RE = re.compile(r"\b([A-Za-z][\w-]*)\s+header\b", re.IGNORECASE)
+
+
+def _named_header(rule: str, target: str) -> Optional[str]:
+    from core.assertion_rules import quoted_tokens
+    for token in quoted_tokens(rule):
+        token = token.strip()
+        if token and token.lower() != str(target).lower() and re.match(r"^[A-Za-z][\w-]*$", token):
+            return token
+    for match in _NAMED_HEADER_RE.finditer(rule):
+        if match.group(1).lower() not in ("the", "a", "an", "response", "headers", "header"):
+            return match.group(1)
+    return None
+
+
+def plan_is_skip(plan: Dict[str, Any]) -> bool:
+    return "skip" in plan
+
+
+# --- pytest ---------------------------------------------------------------------
+
+PY_HELPERS = '''_WRAPPERS = ("response", "resp", "res", "body", "json", "responsebody")
+
+
+def _json(response):
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
+def _walk(node, parts):
+    for part in parts:
+        if isinstance(node, list):
+            node = node[0] if node and isinstance(node[0], dict) else None
+        if not isinstance(node, dict) or part not in node:
+            return False, None
+        node = node[part]
+    return True, node
+
+
+def _get(data, path):
+    """A dotted path as Apitrek reads it: as written, then without a
+    response./body./json. wrapper; a list is read through its first item."""
+    parts = path.split(".")
+    found, value = _walk(data, parts)
+    if not found and len(parts) > 1 and parts[0].lower() in _WRAPPERS:
+        found, value = _walk(data, parts[1:])
+    return found, value
+
+
+def _as_text(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    return str(value)
+
+
+def _same(actual, expected):
+    """Apitrek's value comparison: as text, booleans and numbers loosely."""
+    a, e = _as_text(actual).strip(), str(expected).strip()
+    if a == e:
+        return True
+    words = ("true", "false", "null", "none")
+    if a.lower() in words or e.lower() in words:
+        return a.lower() == e.lower() or {a.lower(), e.lower()} == {"null", "none"}
+    try:
+        return float(a) == float(e)
+    except ValueError:
+        return False
+
+
+def _is_type(value, word):
+    if word in ("integer", "number") and isinstance(value, bool):
+        return False
+    kinds = {"string": str, "number": (int, float), "integer": int, "boolean": bool,
+             "array": list, "object": dict}
+    return isinstance(value, kinds[word])
+
+
+def _status_in(status, codes):
+    for code in codes:
+        if isinstance(code, str) and code.endswith("xx"):
+            if len(str(status)) == 3 and str(status)[0] == code[0]:
+                return True
+        elif status == code:
+            return True
+    return False
+
+
+def _header(response, name):
+    for key, value in response.headers.items():
+        if str(key).lower() == str(name).lower():
+            return True, str(value)
+    return False, None
+
+
+def _has_key(data, key):
+    """True when key appears at any depth: dicts recursively, every list item."""
+    if isinstance(data, dict):
+        return key in data or any(_has_key(v, key) for v in data.values())
+    if isinstance(data, list):
+        return any(_has_key(v, key) for v in data)
+    return False
+
+
+def _find_list(data, path):
+    if isinstance(data, list):
+        return data, path
+    segments = str(path).split(".")
+    current = data
+    for i, segment in enumerate(segments):
+        if not isinstance(current, dict) or segment not in current:
+            return None
+        current = current[segment]
+        if isinstance(current, list):
+            return current, ".".join(segments[i + 1:])
+    return None
+
+
+def _body_texts(data, response):
+    if data is None:
+        return [response.text or ""]
+    if isinstance(data, str):
+        return [data]
+    return [json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+            json.dumps(data, ensure_ascii=False)]
+
+
+def _media(value):
+    media, _, params = str(value).partition(";")
+    return media.strip().lower(), re.sub(r"\\s+", "", params).lower()
+
+
+def _content_type_ok(actual, expected):
+    want, got = _media(expected), _media(actual)
+    return want[0] == got[0] and (not want[1] or want[1] == got[1])
+
+
+def _url_key(url):
+    parts = urlsplit(str(url).strip())
+    return (parts.scheme.lower(), parts.netloc.lower(), parts.path or "/",
+            tuple(sorted(parse_qsl(parts.query, keep_blank_values=True))))
+
+
+def _same_url(actual, sent):
+    if not isinstance(actual, str):
+        return False
+    return actual.strip() == sent.strip() or _url_key(actual) == _url_key(sent)
+
+
+def _compare(value, op, n):
+    return {">=": value >= n, "<=": value <= n, "==": value == n,
+            ">": value > n, "<": value < n}[op]
+
+
+def _optional(check):
+    """A card's rule Apitrek can't fully check doesn't decide the card."""
+    try:
+        check()
+    except pytest.skip.Exception:
+        pass
+
+
+def _check_each(items, check):
+    """Run check(found, value) on every item: the first failure fails; a
+    skip is kept until every item was checked."""
+    skipped = None
+    for item, found, value in items:
+        try:
+            check(found, value)
+        except pytest.skip.Exception as e:
+            skipped = skipped or str(e)
+    if skipped:
+        pytest.skip(skipped)
+'''
+
+
+def _lit(value: Any) -> str:
+    return repr(value)
+
+
+def _num(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
+
+
+def _count_cond(expr: str, count: Dict[str, Any]) -> str:
+    cond = f"_compare({expr}, {count['op']!r}, {count['n']})"
+    return f"not {cond}" if count["negated"] else cond
+
+
+def _number_cond(expr: str, number: Dict[str, Any]) -> str:
+    if number["op"] == "between":
+        cond = f"{_num(number['low'])} <= {expr} <= {_num(number['high'])}"
+    else:
+        cond = f"{expr} {number['op']} {_num(number['n'])}"
+    if number.get("integer"):
+        cond = f"isinstance({expr}, int) and {cond}"
+    return f"not ({cond})" if number["negated"] else cond
+
+
+def _literal_compare(value_expr: str, expected: str, sample: Any) -> Optional[str]:
+    """``data["id"] == 5`` when the expected value and the sample value are
+    the same kind; otherwise None (Apitrek's looser comparison is used)."""
+    text = str(expected).strip()
+    if isinstance(sample, bool):
+        if text.lower() in ("true", "false"):
+            return f"{value_expr} is {text.lower() == 'true'}"
+        return None
+    if sample is None:
+        return f"{value_expr} is None" if text.lower() in ("null", "none") else None
+    if isinstance(sample, int) and re.fullmatch(r"-?\d+", text):
+        return f"{value_expr} == {int(text)}"
+    if isinstance(sample, str) and text == str(expected) and sample.strip() == sample:
+        return f"{value_expr} == {text!r}"
+    return None
+
+
+def _skip_line(ind: str, reason: str) -> str:
+    return f"{ind}pytest.skip({reason!r})"
+
+
+def _field_body(spec: Dict[str, Any], found: str, value: str, ind: str,
+                sample: Any = None, sample_found: bool = False) -> List[str]:
+    """The live ``_check_field`` as pytest lines (``found``/``value`` are
+    expressions)."""
+    t = spec["target"]
+    out: List[str] = []
+    missing = f"field '{t}' MISSING"
+    not_there = f"field '{t}' isn't in the response, so its value can't be checked"
+    if spec["absent"]:
+        present = f"field '{t}' is present but must not be"
+        return [f"{ind}assert not ({found}), {present!r}"]
+    if spec.get("optional"):
+        out += [f"{ind}if not ({found}):", _skip_line(ind + "    ", STABILITY_SKIP)]
+    count, number = spec["count"], spec["number"]
+    if count is not None:
+        needs_items = not count["negated"] and not _count_matches(0, count)
+        if needs_items:
+            out.append(f"{ind}assert {found}, {missing!r}")
+        else:
+            out += [f"{ind}if not ({found}):",
+                    _skip_line(ind + "    ", f"field '{t}' isn't in the response, so its size can't be checked")]
+        if count["chars"] is True:
+            kinds, unit = "str", "characters"
+        elif count["chars"] is False:
+            kinds, unit = "list", "items"
+        else:
+            kinds, unit = "(str, list)", "length"
+        out += [f"{ind}if not isinstance({value}, {kinds}):",
+                _skip_line(ind + "    ", f"field '{t}' has no {unit} to count"),
+                f"{ind}assert {_count_cond(f'len({value})', count)}"]
+        return out
+    if number is not None:
+        out += [f"{ind}if not ({found}):",
+                _skip_line(ind + "    ", not_there),
+                f"{ind}if isinstance({value}, bool) or not isinstance({value}, (int, float)):",
+                _skip_line(ind + "    ", f"field '{t}' is not a number"),
+                f"{ind}assert {_number_cond(value, number)}"]
+        return out
+    if spec["checks_value"] and not spec["non_empty"]:
+        out += [f"{ind}if not ({found}):", _skip_line(ind + "    ", not_there)]
+    else:
+        out.append(f"{ind}assert {found}, {missing!r}")
+    if spec["contains"] is not None:
+        cv = spec["contains"]
+        out += [f"{ind}if isinstance({value}, str):",
+                f"{ind}    assert {cv!r} in {value}",
+                f"{ind}elif isinstance({value}, list):",
+                f"{ind}    assert any(_same(i, {cv!r}) for i in {value} if not isinstance(i, (dict, list)))",
+                f"{ind}elif isinstance({value}, dict):",
+                f"{ind}    assert {cv!r} in {value}",
+                f"{ind}else:",
+                _skip_line(ind + "    ", f"field '{t}' holds no text, list or object")]
+        return out
+    if spec["expected"] is not None:
+        if spec["typed"]:
+            out.append(f"{ind}assert _is_type({value}, {spec['typed']!r})")
+        literal = _literal_compare(value, spec["expected"], sample) if sample_found else None
+        out.append(f"{ind}assert {literal}" if literal else
+                   f"{ind}assert _same({value}, {spec['expected']!r})")
+        return out
+    if spec["non_empty"]:
+        out.append(f"{ind}assert {value} is not None and not (isinstance({value}, str) and not "
+                   f"{value}.strip()) and not (isinstance({value}, (list, dict)) and not {value})")
+    if spec["control"]:
+        out.append(f"{ind}assert not (isinstance({value}, str) and re.search(r'[\\x00-\\x1f\\x7f]', {value}))")
+    if spec["negates_value"]:
+        out.append(_skip_line(ind, f"Field '{t}' is there, but what this rule rules out wasn't checked."))
+        return out
+    fmt = spec["format"]
+    if fmt is not None:
+        if fmt["pattern"] is None:
+            fmt_name = fmt["name"]
+            out.append(_skip_line(ind, f"Field '{t}' is there, but its {fmt_name} format wasn't checked."))
+            return out
+        out.append(f"{ind}assert isinstance({value}, str) and re.match({fmt['pattern']!r}, {value})")
+        return out
+    if spec["signed"]:
+        op = ">=" if spec["signed"] == "non-negative" else ">"
+        out.append(f"{ind}assert _is_type({value}, 'integer') and {value} {op} 0")
+        return out
+    if spec["type_word"]:
+        out.append(f"{ind}assert _is_type({value}, {spec['type_word']!r})")
+    return out
+
+
+def _count_matches(size: int, count: Dict[str, Any]) -> bool:
+    n, op = count["n"], count["op"]
+    ok = {">=": size >= n, "<=": size <= n, "==": size == n, ">": size > n, "<": size < n}[op]
+    return not ok if count["negated"] else ok
+
+
+def _header_body(name: str, spec: Dict[str, Any], ind: str) -> List[str]:
+    """The live ``_check_header`` as pytest lines; values are never printed
+    in the messages."""
+    out = [f"{ind}present, header_value = _header(response, {name!r})"]
+    if spec["absent"]:
+        absent = f"header '{name}' must be absent"
+        return out + [f"{ind}assert not present, {absent!r}"]
+    missing = f"header '{name}' MISSING"
+    out.append(f"{ind}assert present, {missing!r}")
+    number = spec.get("number")
+    if number is not None:
+        out += [f"{ind}if not re.match(r'^-?\\d+(?:\\.\\d+)?$', header_value.strip()):",
+                _skip_line(ind + "    ", f"header '{name}' is not a number"),
+                f"{ind}assert {_number_cond('float(header_value)', number)}"]
+    elif spec.get("contains") is not None:
+        out.append(f"{ind}assert {spec['contains'].lower()!r} in header_value.lower()")
+    elif spec.get("expected") is not None:
+        out.append(f"{ind}assert _same(header_value, {spec['expected']!r})")
+    return out
+
+
+def _py_part(part: Dict[str, Any], ind: str, sample: Any) -> List[str]:
+    kind = part["kind"]
+    if kind == "skip":
+        return []
+    if kind == "status":
+        cond = f"_status_in(response.status_code, {part['codes']!r})"
+        return [f"{ind}assert {'not ' if part['negated'] else ''}{cond}"]
+    if kind == "shape":
+        return [f"{ind}assert isinstance(data, {'list' if part['shape'] == 'array' else 'dict'})"]
+    if kind == "content_type":
+        return [f"{ind}present, content_type = _header(response, 'Content-Type')",
+                f"{ind}assert present, 'header Content-Type MISSING'",
+                f"{ind}assert _content_type_ok(content_type, {part['media']!r})"]
+    if kind == "type_pairs":
+        out = [f"{ind}located = _find_list(data, '')"]
+        if part["list_name"]:
+            out += [f"{ind}if located is None:",
+                    f"{ind}    found, items = _get(data, {part['list_name']!r})",
+                    f"{ind}    located = (items, '') if found and isinstance(items, list) else None"]
+        out += [f"{ind}if located is None:",
+                f"{ind}    pytest.skip({NO_LIST_REASON!r})",
+                f"{ind}if not located[0]:",
+                f"{ind}    pytest.skip({EMPTY_LIST_REASON!r})",
+                f"{ind}for item in located[0]:"]
+        for pair in part["pairs"]:
+            f = pair["field"]
+            out.append(f"{ind}    assert isinstance(item, dict) and {f!r} in item")
+            if pair["type"]:
+                out.append(f"{ind}    assert _is_type(item[{f!r}], {pair['type']!r})")
+            if pair["pattern"]:
+                out.append(f"{ind}    assert isinstance(item[{f!r}], str) and "
+                           f"re.match({pair['pattern']!r}, item[{f!r}])")
+        return out
+    if kind == "request_url":
+        missing = f"field '{part['field']}' MISSING"
+        return [f"{ind}found, value = _get(data, {part['field']!r})",
+                f"{ind}assert found, {missing!r}",
+                f"{ind}assert _same_url(value, {part['url']!r})"]
+    if kind == "keys":
+        field = part["field"]
+        out = []
+        if field:
+            missing = f"field '{field}' MISSING"
+            out += [f"{ind}found, obj = _get(data, {field!r})",
+                    f"{ind}assert found, {missing!r}"]
+        else:
+            out.append(f"{ind}obj = data")
+        out += [f"{ind}if not isinstance(obj, dict):",
+                _skip_line(ind + "    ", "Not an object, so its keys can't be checked.")]
+        # A list keeps the rule's order, so the file is the same every time.
+        names = part["names"]
+        if part["exact"]:
+            out.append(f"{ind}assert set(obj) == set({names!r})")
+        else:
+            out.append(f"{ind}assert set({names!r}) <= set(obj)")
+        return out
+    if kind == "body_text":
+        cond = f"any({part['text']!r} in text for text in _body_texts(data, response))"
+        return [f"{ind}assert {'not ' if part['negated'] else ''}{cond}"]
+    if kind == "count_top":
+        count = part["count"]
+        kinds = "str" if count["chars"] is True else "list" if count["chars"] is False \
+            else "(str, list)"
+        return [f"{ind}if not isinstance(data, {kinds}):",
+                _skip_line(ind + "    ", "The response has nothing to count."),
+                f"{ind}assert {_count_cond('len(data)', count)}"]
+    if kind == "named_header":
+        name = part["name"]
+        out = [f"{ind}found, echoed = _get(data, 'headers')",
+               f"{ind}if found and isinstance(echoed, dict):",
+               f"{ind}    present = any(str(k).lower() == {name.lower()!r} for k in echoed)",
+               f"{ind}else:",
+               f"{ind}    present = _header(response, {name!r})[0]"]
+        return out + [f"{ind}assert {'not ' if part['absent'] else ''}present"]
+    if kind == "absent_deep":
+        return [f"{ind}assert not _has_key(data, {part['key']!r})"]
+    if kind == "header":
+        return _header_body(part["name"], part["spec"], ind)
+    if kind == "header_path":
+        spec = part["spec"]
+        out = [f"{ind}found, value = _get(data, {spec['target']!r})",
+               f"{ind}if found:"]
+        out += _field_body(spec, "True", "value", ind + "    ") or [f"{ind}    pass"]
+        out.append(f"{ind}else:")
+        out += _header_body(part["header"], spec, ind + "    ")
+        return out
+    if kind == "each":
+        spec = part["spec"]
+        out = [f"{ind}located = _find_list(data, {spec['target']!r}) or "
+               f"_find_list(data, {part['unwrapped']!r})"]
+        if part["list_name"]:
+            out += [f"{ind}if located is None:",
+                    f"{ind}    found, items = _get(data, {part['list_name']!r})",
+                    f"{ind}    located = (items, {part['unwrapped']!r}) "
+                    f"if found and isinstance(items, list) else None"]
+        out += [f"{ind}if located is None:",
+                f"{ind}    pytest.skip({NO_LIST_REASON!r})",
+                f"{ind}items, rest = located",
+                f"{ind}if not items:",
+                f"{ind}    pytest.skip({EMPTY_LIST_REASON!r})",
+                f"{ind}def check(found, value):"]
+        out += _field_body(spec, "found", "value", ind + "    ") or [f"{ind}    pass"]
+        out += [f"{ind}_check_each([(item, *(_get(item, rest) if rest else (True, item))) "
+                f"for item in items], check)"]
+        return out
+    # a plain field
+    spec = part["spec"]
+    target = spec["target"]
+    out = [f"{ind}found, value = _get(data, {target!r})"]
+    if spec["schema_word"]:
+        out += [f"{ind}if not found:", f"{ind}    pytest.skip({SCHEMA_REASON!r})"]
+    simple = isinstance(sample, dict) and "." not in target and target in sample
+    if simple:
+        # Readable form for a top-level key: data["id"].
+        out = out[1:] if not spec["schema_word"] else out
+        key = json.dumps(target)
+        return out + _field_body(spec, f"isinstance(data, dict) and {key} in data",
+                                 f"data[{key}]", ind, sample.get(target), True)
+    return out + _field_body(spec, "found", "value", ind)
+
+
+def pytest_lines(plan: Dict[str, Any], sample: Any = None, indent: str = "    ") -> List[str]:
+    """pytest lines for a plan that isn't a whole skip. ``data`` and
+    ``response`` must be defined by the caller."""
+    out: List[str] = []
+    ind = indent
+    condition = plan.get("condition")
+    if condition:
+        reason = f"Only applies when the reply is {condition['label']}."
+        codes = [c if c.endswith("xx") else int(c) for c in condition["codes"]]
+        out += [f"{ind}if not _status_in(response.status_code, {codes!r}):",
+                f"{ind}    pytest.skip({reason!r})"]
+    skipped = []
+    for part in plan["parts"]:
+        if part["kind"] == "skip":
+            skipped.append(part["reason"])
+        else:
+            out += _py_part(part, ind, sample)
+    if skipped:
+        out.append(f"{ind}pytest.skip({' · '.join(dict.fromkeys(skipped))!r})")
+    return out
+
+
+# --- Postman --------------------------------------------------------------------
+
+# Runs a plan in the Postman sandbox: the same reading as the pytest lines,
+# as one evaluator. "fail"/"skip" carry a short reason; values are never shown.
+JS_EVALUATOR = r"""var apitrek = (function () {
+  var WRAP = ["response", "resp", "res", "body", "json", "responsebody"];
+  function walk(n, parts) {
+    for (var i = 0; i < parts.length; i++) {
+      if (Array.isArray(n)) { n = (n.length && n[0] && typeof n[0] === "object" && !Array.isArray(n[0])) ? n[0] : null; }
+      if (!n || typeof n !== "object" || Array.isArray(n) || !Object.prototype.hasOwnProperty.call(n, parts[i])) { return [false, null]; }
+      n = n[parts[i]];
+    }
+    return [true, n];
+  }
+  function get(d, path) {
+    var parts = String(path).split("."), r = walk(d, parts);
+    if (!r[0] && parts.length > 1 && WRAP.indexOf(parts[0].toLowerCase()) >= 0) { r = walk(d, parts.slice(1)); }
+    return r;
+  }
+  function txt(v) { return v === true ? "true" : v === false ? "false" : v === null || v === undefined ? "null" : (typeof v === "object" ? JSON.stringify(v) : String(v)); }
+  function same(a, e) {
+    var x = txt(a).trim(), y = String(e).trim(), w = ["true", "false", "null", "none"];
+    if (x === y) { return true; }
+    if (w.indexOf(x.toLowerCase()) >= 0 || w.indexOf(y.toLowerCase()) >= 0) {
+      return x.toLowerCase() === y.toLowerCase() || (["null", "none"].indexOf(x.toLowerCase()) >= 0 && ["null", "none"].indexOf(y.toLowerCase()) >= 0 && x.toLowerCase() !== y.toLowerCase());
+    }
+    var fx = Number(x), fy = Number(y);
+    return x !== "" && y !== "" && !isNaN(fx) && !isNaN(fy) && fx === fy;
+  }
+  function isType(v, w) {
+    if (w === "string") { return typeof v === "string"; }
+    if (w === "integer") { return typeof v === "number" && Number.isInteger(v); }
+    if (w === "number") { return typeof v === "number"; }
+    if (w === "boolean") { return typeof v === "boolean"; }
+    if (w === "array") { return Array.isArray(v); }
+    if (w === "object") { return v !== null && typeof v === "object" && !Array.isArray(v); }
+    return false;
+  }
+  function statusIn(s, codes) {
+    return codes.some(function (c) { return typeof c === "string" ? String(s).length === 3 && String(s)[0] === c[0] : s === c; });
+  }
+  function header(name) {
+    var found = [false, null];
+    pm.response.headers.each(function (h) { if (!found[0] && String(h.key).toLowerCase() === String(name).toLowerCase()) { found = [true, String(h.value)]; } });
+    return found;
+  }
+  function hasKey(o, k) {
+    if (Array.isArray(o)) { return o.some(function (v) { return hasKey(v, k); }); }
+    if (o && typeof o === "object") { return Object.prototype.hasOwnProperty.call(o, k) || Object.keys(o).some(function (p) { return hasKey(o[p], k); }); }
+    return false;
+  }
+  function findList(d, path) {
+    if (Array.isArray(d)) { return [d, path]; }
+    var segs = String(path).split("."), cur = d;
+    for (var i = 0; i < segs.length; i++) {
+      if (!cur || typeof cur !== "object" || Array.isArray(cur) || !Object.prototype.hasOwnProperty.call(cur, segs[i])) { return null; }
+      cur = cur[segs[i]];
+      if (Array.isArray(cur)) { return [cur, segs.slice(i + 1).join(".")]; }
+    }
+    return null;
+  }
+  function cmp(v, op, n) { return op === ">=" ? v >= n : op === "<=" ? v <= n : op === "==" ? v === n : op === ">" ? v > n : v < n; }
+  function countOk(size, c) { var ok = cmp(size, c.op, c.n); return c.negated ? !ok : ok; }
+  function numberOk(v, n) {
+    var ok = n.op === "between" ? (v >= n.low && v <= n.high) : cmp(v, n.op, n.n);
+    if (n.integer) { ok = ok && Number.isInteger(v); }
+    return n.negated ? !ok : ok;
+  }
+  function media(v) { var p = String(v).split(";"); return [p[0].trim().toLowerCase(), p.slice(1).join(";").replace(/\s+/g, "").toLowerCase()]; }
+  function urlKey(u) {
+    var m = String(u).trim().match(/^([a-z]+):\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?/i);
+    if (!m) { return null; }
+    var q = (m[4] || "").split("&").filter(function (x) { return x; }).sort();
+    return [m[1].toLowerCase(), m[2].toLowerCase(), m[3] || "/", q.join("&")].join(" ");
+  }
+  function spaced(v) {
+    if (Array.isArray(v)) { return "[" + v.map(spaced).join(", ") + "]"; }
+    if (v && typeof v === "object") { return "{" + Object.keys(v).map(function (k) { return JSON.stringify(k) + ": " + spaced(v[k]); }).join(", ") + "}"; }
+    return JSON.stringify(v);
+  }
+  function empty(v) { return v === null || v === undefined || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && !v.length) || (v && typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length); }
+  function field(s, found, v, t) {
+    if (s.absent) { return found ? {fail: "field '" + t + "' is present but must not be"} : {}; }
+    if (!found && s.optional) { return {skip: "missing in some calls (stability check)"}; }
+    if (s.count) {
+      if (!found) { return (!s.count.negated && !countOk(0, s.count)) ? {fail: "field '" + t + "' MISSING"} : {skip: "field '" + t + "' isn't in the response"}; }
+      var okKind = s.count.chars === true ? typeof v === "string" : s.count.chars === false ? Array.isArray(v) : (typeof v === "string" || Array.isArray(v));
+      if (!okKind) { return {skip: "field '" + t + "' has nothing to count"}; }
+      return countOk(v.length, s.count) ? {} : {fail: "field '" + t + "' has " + v.length + ", expected " + s.count.phrase + " " + s.count.n};
+    }
+    if (s.number) {
+      if (!found) { return {skip: "field '" + t + "' isn't in the response"}; }
+      if (typeof v !== "number") { return {skip: "field '" + t + "' is not a number"}; }
+      return numberOk(v, s.number) ? {} : {fail: "field '" + t + "' is out of range"};
+    }
+    if (!found) { return (s.checks_value && !s.non_empty) ? {skip: "field '" + t + "' isn't in the response"} : {fail: "field '" + t + "' MISSING"}; }
+    if (s.contains !== null && s.contains !== undefined) {
+      var c = s.contains, ok;
+      if (typeof v === "string") { ok = v.indexOf(c) >= 0; }
+      else if (Array.isArray(v)) { ok = v.some(function (i) { return (i === null || typeof i !== "object") && same(i, c); }); }
+      else if (v && typeof v === "object") { ok = Object.prototype.hasOwnProperty.call(v, c); }
+      else { return {skip: "field '" + t + "' holds no text, list or object"}; }
+      return ok ? {} : {fail: "field '" + t + "' doesn't contain the value"};
+    }
+    if (s.expected !== null && s.expected !== undefined) {
+      if (s.typed && !isType(v, s.typed)) { return {fail: "field '" + t + "' is not " + s.typed}; }
+      return same(v, s.expected) ? {} : {fail: "field '" + t + "' value differs"};
+    }
+    if (s.non_empty && empty(v)) { return {fail: "field '" + t + "' is empty"}; }
+    if (s.control && typeof v === "string" && /[\x00-\x1f\x7f]/.test(v)) { return {fail: "field '" + t + "' has a control character"}; }
+    if (s.negates_value) { return {skip: "what this rule rules out isn't checked"}; }
+    if (s.format) {
+      if (!s.format.pattern) { return {skip: "the " + s.format.name + " format isn't checked"}; }
+      return (typeof v === "string" && new RegExp(s.format.pattern).test(v)) ? {} : {fail: "field '" + t + "' is not " + s.format.name};
+    }
+    if (s.signed) { return (isType(v, "integer") && (s.signed === "positive" ? v > 0 : v >= 0)) ? {} : {fail: "field '" + t + "' is not a " + s.signed + " integer"}; }
+    if (s.type_word && !isType(v, s.type_word)) { return {fail: "field '" + t + "' is not " + s.type_word}; }
+    return {};
+  }
+  function headerCheck(name, s) {
+    var h = header(name);
+    if (s.absent) { return h[0] ? {fail: "header '" + name + "' must be absent"} : {}; }
+    if (!h[0]) { return {fail: "header '" + name + "' MISSING"}; }
+    if (s.number) {
+      if (!/^-?\d+(\.\d+)?$/.test(h[1].trim())) { return {skip: "header '" + name + "' is not a number"}; }
+      return numberOk(Number(h[1]), s.number) ? {} : {fail: "header '" + name + "' is out of range"};
+    }
+    if (s.contains !== null && s.contains !== undefined) { return h[1].toLowerCase().indexOf(String(s.contains).toLowerCase()) >= 0 ? {} : {fail: "header '" + name + "' doesn't contain the value"}; }
+    if (s.expected !== null && s.expected !== undefined) { return same(h[1], s.expected) ? {} : {fail: "header '" + name + "' value differs"}; }
+    return {};
+  }
+  function part(p, d) {
+    var r;
+    switch (p.kind) {
+      case "skip": return {skip: p.reason};
+      case "status":
+        r = statusIn(pm.response.code, p.codes);
+        return (p.negated ? !r : r) ? {} : {fail: "unexpected HTTP " + pm.response.code};
+      case "shape": return (p.shape === "array" ? Array.isArray(d) : (d && typeof d === "object" && !Array.isArray(d))) ? {} : {fail: "the response is not a JSON " + p.shape};
+      case "content_type":
+        r = header("Content-Type");
+        if (!r[0]) { return {fail: "header 'Content-Type' MISSING"}; }
+        var want = media(p.media), got = media(r[1]);
+        return (want[0] === got[0] && (!want[1] || want[1] === got[1])) ? {} : {fail: "header 'Content-Type' doesn't match"};
+      case "type_pairs":
+        var loc = findList(d, "");
+        if (!loc && p.list_name) { r = get(d, p.list_name); loc = (r[0] && Array.isArray(r[1])) ? [r[1], ""] : null; }
+        if (!loc) { return {skip: "no list found"}; }
+        if (!loc[0].length) { return {skip: "the list is empty"}; }
+        for (var i = 0; i < loc[0].length; i++) {
+          var it = loc[0][i];
+          for (var j = 0; j < p.pairs.length; j++) {
+            var pr = p.pairs[j];
+            if (!it || typeof it !== "object" || !Object.prototype.hasOwnProperty.call(it, pr.field)) { return {fail: "item " + i + ": field '" + pr.field + "' MISSING"}; }
+            if (pr.type && !isType(it[pr.field], pr.type)) { return {fail: "item " + i + ": " + pr.field + " is not " + pr.type}; }
+            if (pr.pattern && !(typeof it[pr.field] === "string" && new RegExp(pr.pattern).test(it[pr.field]))) { return {fail: "item " + i + ": " + pr.field + " is not a valid " + pr.format}; }
+          }
+        }
+        return {};
+      case "request_url":
+        r = get(d, p.field);
+        if (!r[0]) { return {fail: "field '" + p.field + "' MISSING"}; }
+        return (typeof r[1] === "string" && (r[1].trim() === p.url.trim() || urlKey(r[1]) === urlKey(p.url))) ? {} : {fail: "field '" + p.field + "' doesn't match the request URL"};
+      case "keys":
+        var obj = d;
+        if (p.field) { r = get(d, p.field); if (!r[0]) { return {fail: "field '" + p.field + "' MISSING"}; } obj = r[1]; }
+        if (!obj || typeof obj !== "object" || Array.isArray(obj)) { return {skip: "not an object"}; }
+        var missing = p.names.filter(function (k) { return !Object.prototype.hasOwnProperty.call(obj, k); });
+        var extra = p.exact ? Object.keys(obj).filter(function (k) { return p.names.indexOf(k) < 0; }) : [];
+        return (missing.length || extra.length) ? {fail: "keys differ"} : {};
+      case "body_text":
+        var texts = d === null || d === undefined ? [pm.response.text()] : typeof d === "string" ? [d] : [JSON.stringify(d), spaced(d)];
+        r = texts.some(function (x) { return x.indexOf(p.text) >= 0; });
+        return (p.negated ? !r : r) ? {} : {fail: "response body check failed"};
+      case "count_top":
+        var kindOk = p.count.chars === true ? typeof d === "string" : p.count.chars === false ? Array.isArray(d) : (typeof d === "string" || Array.isArray(d));
+        if (!kindOk) { return {skip: "the response has nothing to count"}; }
+        return countOk(d.length, p.count) ? {} : {fail: "the response has " + d.length + ", expected " + p.count.phrase + " " + p.count.n};
+      case "named_header":
+        r = get(d, "headers");
+        var present = (r[0] && r[1] && typeof r[1] === "object" && !Array.isArray(r[1])) ? Object.keys(r[1]).some(function (k) { return k.toLowerCase() === p.name.toLowerCase(); }) : header(p.name)[0];
+        return (p.absent ? !present : present) ? {} : {fail: "header '" + p.name + "' check failed"};
+      case "absent_deep": return hasKey(d, p.key) ? {fail: "field '" + p.key + "' is present but must not be"} : {};
+      case "header": return headerCheck(p.name, p.spec);
+      case "header_path":
+        r = get(d, p.spec.target);
+        return r[0] ? field(p.spec, true, r[1], p.spec.target) : headerCheck(p.header, p.spec);
+      case "each":
+        var l = findList(d, p.spec.target) || findList(d, p.unwrapped);
+        if (!l && p.list_name) { r = get(d, p.list_name); l = (r[0] && Array.isArray(r[1])) ? [r[1], p.unwrapped] : null; }
+        if (!l) { return {skip: "no list found"}; }
+        if (!l[0].length) { return {skip: "the list is empty"}; }
+        var skipped = null;
+        for (var k = 0; k < l[0].length; k++) {
+          var g = l[1] ? get(l[0][k], l[1]) : [true, l[0][k]];
+          var res = field(p.spec, g[0], g[1], p.spec.target);
+          if (res.fail) { return {fail: "item " + k + ": " + res.fail}; }
+          if (res.skip && !skipped) { skipped = res.skip; }
+        }
+        return skipped ? {skip: skipped} : {};
+      default:
+        r = get(d, p.spec.target);
+        if (!r[0] && p.spec.schema_word) { return {skip: "no schema was given"}; }
+        return field(p.spec, r[0], r[1], p.spec.target);
+    }
+  }
+  return function run(plan) {
+    var d = null;
+    try { d = pm.response.json(); } catch (e) { d = null; }
+    if (plan.condition && !statusIn(pm.response.code, plan.condition.codes.map(function (c) { return /xx$/.test(c) ? c : Number(c); }))) {
+      return {skip: "Only applies when the reply is " + plan.condition.label + "."};
+    }
+    var skip = null;
+    for (var i = 0; i < plan.parts.length; i++) {
+      var r = part(plan.parts[i], d);
+      if (r.fail) { return r; }
+      if (r.skip && !skip) { skip = r.skip; }
+    }
+    return skip ? {skip: skip} : {};
+  };
+})();"""
+
+
+def postman_lines(plan: Dict[str, Any], name: str, evaluator: bool = True) -> List[str]:
+    """Postman script lines for a plan that isn't a whole skip: the check
+    runs first, then the test is reported as passed, failed or skipped.
+    ``evaluator`` adds the evaluator; one per script is enough."""
+    title = json.dumps(name)
+    return ([JS_EVALUATOR] if evaluator else []) + [
+        "(function () {",
+        f"    var result = apitrek({json.dumps(plan)});",
+        "    if (result.skip) {",
+        f"        pm.test.skip({title} + ' — ' + result.skip, function () {{}});",
+        "    } else {",
+        f"        pm.test({title}, function () {{",
+        "            pm.expect(result.fail || null, result.fail).to.equal(null);",
+        "        });",
+        "    }",
+        "})();",
+    ]

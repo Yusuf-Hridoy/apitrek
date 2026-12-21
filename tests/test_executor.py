@@ -1231,7 +1231,8 @@ ACCEPT_RULE = (
 
 @pytest.mark.parametrize("rule,condition", [
     (ETAG_RULE, "If-None-Match is supplied and matches current ETag"),
-    (ACCEPT_RULE, "Accept header is unsupported (e.g., application/xml)"),
+    # Round 6: "(e.g., …)" asides are dropped before parsing.
+    (ACCEPT_RULE, "Accept header is unsupported"),
 ])
 def test_request_condition_is_not_checked(rule, condition):
     ok, detail, verifiable = _run_assertion_rule(rule, {"id": 1}, 200, {})

@@ -36,7 +36,7 @@ _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][\w.\-]*$")
 # Equals-style phrases. A quoted token after one of these is the expected
 # value, never another field name.
 _EQUALITY_PHRASES = (
-    "equals", "equal to", "must be", "should be", "==", " is ", "was", "matches",
+    "equals", "equal to", "must equal", "should equal", "must be", "should be", "==", " is ", "was", "matches",
 )
 
 # Negation means absence — but only for presence-ish verbs. "must not be
@@ -196,7 +196,8 @@ _QUANTIFIERS = {"each", "every", "all", "any", "no", "a", "an", "one", "this", "
 # "equal to 99", "equals 99", "== 99" anywhere in the rule: the literal after
 # it is the expected value even when an earlier phrase ("must be an integer")
 # came first.
-_EQUAL_TO_RE = re.compile(r"(?:\bequal(?:s)?\s+to\b|\bequals\b|==)\s*", re.IGNORECASE)
+_EQUAL_TO_RE = re.compile(
+    r"(?:\bequal(?:s)?\s+to\b|\bequals\b|\b(?:must|should|shall)\s+equal\b|==)\s*", re.IGNORECASE)
 
 
 def _literal_after_equal_to(text: str) -> Optional[str]:
@@ -252,6 +253,11 @@ def rule_field_and_value(rule: str) -> Tuple[Optional[str], Optional[str]]:
             continue
         target = token
         break
+
+    if target is None and not field_spans:
+        # "method field equals 'GET'": the name before "field" is the field
+        # and the quoted text is its value.
+        target = _leading_named_field(field_text)
 
     if target is None:
         candidates = [c for c, _, _ in field_spans] or [c for c, _, _ in spans]
@@ -1263,6 +1269,8 @@ def _field_tokens(part: str) -> List[str]:
     keys = keys_rule(part)
     if keys:
         return [keys["field"]] if keys["field"] else []
+    if each_type_pairs(part):
+        return []
     equality = _equality_span(part)
     names = []
     for match in _QUOTED_RE.finditer(part):
@@ -1285,6 +1293,28 @@ def _split_on_and(part: str) -> Optional[List[str]]:
     return None
 
 
+_STATUS_JOIN_RE = re.compile(r"\s*,\s*(?:and\s+)?|\s+and\s+", re.IGNORECASE)
+
+
+def _is_status_part(text: str) -> bool:
+    return bool(status_code_rule(text) or negated_status_codes(text))
+
+
+def _split_status_and_field(part: str) -> Optional[List[str]]:
+    """"Status code is 200 and 'name' must not be empty": a status check and
+    a field check joined by "and" or "," are two checks, like ";"."""
+    for match in _STATUS_JOIN_RE.finditer(part):
+        left, right = part[: match.start()].strip(), part[match.end():].strip()
+        if not left or not right:
+            continue
+        for status_side, other in ((left, right), (right, left)):
+            if _is_status_part(status_side) and not _is_status_part(other) \
+                    and _ANY_CODE_RE.search(status_side) and not _ANY_CODE_RE.search(other) \
+                    and rule_field_and_value(other)[0] is not None:
+                return [left, right]
+    return None
+
+
 def split_rule(rule: str) -> Optional[List[str]]:
     """The separate checks in a rule, or None when they can't be told apart.
 
@@ -1294,7 +1324,7 @@ def split_rule(rule: str) -> Optional[List[str]]:
     """
     out: List[str] = []
     for part in _split_top_level(str(rule), ";"):
-        pieces = _split_on_and(part) or [part]
+        pieces = _split_status_and_field(part) or _split_on_and(part) or [part]
         for piece in pieces:
             if len(_field_tokens(piece)) > 1:
                 return None
@@ -1304,22 +1334,30 @@ def split_rule(rule: str) -> Optional[List[str]]:
 
 # --- format rules -------------------------------------------------------------
 
-_FORMAT_WORD_RE = re.compile(r"\b(?:match(?:es|ing)?|pattern|regex|regexp|format(?:ted)?)\b", re.IGNORECASE)
+_FORMAT_WORD_RE = re.compile(
+    r"\b(?:match(?:es|ing)?|pattern|regex|regexp|format(?:ted)?|conform(?:s|ing)?\s+to)\b", re.IGNORECASE)
 _VALID_RE = re.compile(r"\bvalid\b", re.IGNORECASE)
 # "ISO 8601", "ISO-8601", "ISO date", "ISO datetime" name a format on their own.
 _ISO_WORDING_RE = re.compile(r"\biso(?:[ -]?8601|\s+date(?:time)?)\b", re.IGNORECASE)
+# Standard names that say which format, with or without a format word:
+# "RFC 5322" (email), "RFC 3339"/"ISO 8601" (date), "RFC 3986" (URL), "UUID v4".
+_STANDARD_NAME_RE = re.compile(
+    r"\brfc[ -]?(?:5322|3339|3986)\b|\bstandard\s+e-?mail\b|\buuid[ -]?v?4\b", re.IGNORECASE)
 _KNOWN_FORMATS = (
-    ("email", re.compile(r"\be-?mail\b", re.IGNORECASE),
+    ("email", re.compile(r"\be-?mail\b|\brfc[ -]?5322\b", re.IGNORECASE),
      re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")),
+    ("UUID v4", re.compile(r"\buuid[ -]?v?4\b", re.IGNORECASE),
+     re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")),
     ("UUID", re.compile(r"\b(?:uuid|guid)\b", re.IGNORECASE),
      re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")),
-    ("URL", re.compile(r"\b(?:url|uri)\b", re.IGNORECASE),
+    ("URL", re.compile(r"\b(?:url|uri)\b|\brfc[ -]?3986\b", re.IGNORECASE),
      re.compile(r"^https?://\S+$", re.IGNORECASE)),
-    ("ISO date", re.compile(r"\b(?:iso(?:[ -]?8601)?|date(?:time)?|timestamp)\b", re.IGNORECASE),
+    ("ISO date", re.compile(r"\b(?:iso(?:[ -]?8601)?|date(?:time)?|timestamp)\b|\brfc[ -]?3339\b",
+                            re.IGNORECASE),
      re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$")),
 )
 _FORMAT_NAME_RE = re.compile(
-    r"(?:match(?:es|ing)?|be|in|follows?|use)\s+(?:the\s+|a\s+|an\s+|standard\s+|valid\s+)*"
+    r"(?:match(?:es|ing)?|be|in|follows?|use)\s+(?:the\s+|a\s+|an\s+|standard\s+|valid\s+|in\s+)*"
     r"(?P<name>[^,;()'\"]+?)\s+(?:format|pattern|regex|regexp)\b",
     re.IGNORECASE,
 )
@@ -1334,7 +1372,8 @@ def format_rule(rule: str, type_words) -> Optional[Dict[str, Any]]:
     "valid integer" is a type rule, not a format rule.
     """
     text = _blank_spans(str(rule), [(m.start(), m.end()) for m in _QUOTED_RE.finditer(str(rule))])
-    has_format = bool(_FORMAT_WORD_RE.search(text) or _ISO_WORDING_RE.search(text))
+    has_format = bool(_FORMAT_WORD_RE.search(text) or _ISO_WORDING_RE.search(text)
+                      or _STANDARD_NAME_RE.search(text))
     if not has_format and _VALID_RE.search(text):
         low = text.lower()
         has_format = not any(f"valid {word}" in low for word in type_words)
@@ -1359,10 +1398,23 @@ _NBSP_RE = re.compile("[   ]")
 _POSSESSIVE_RE = re.compile(r"(?<=\w)['’]s\b")
 
 
+_SMART_SINGLE_RE = re.compile("[\u2018\u2019\u201a\u201b\u2032]")
+_SMART_DOUBLE_RE = re.compile("[\u201c\u201d\u201e\u201f\u2033]")
+# "(e.g., Authorization)", "(i.e. the id)", "(etc.)": examples, never fields.
+_EXAMPLE_ASIDE_RE = re.compile(r"\s*\(\s*(?:e\.\s?g\.?|i\.\s?e\.?|etc\.?)[^)]*\)", re.IGNORECASE)
+
+
 def normalize_rule(rule: Any) -> str:
+    """The one cleanup every rule gets before any parsing (runner, grounding
+    and exports): Unicode hyphens and dashes become "-", non-breaking spaces
+    a space, smart quotes plain quotes; possessives and "(e.g. …)" asides
+    are dropped."""
     text = _DASHES_RE.sub("-", str(rule))
     text = _NBSP_RE.sub(" ", text)
-    return _POSSESSIVE_RE.sub("", text)
+    text = _POSSESSIVE_RE.sub("", text)
+    text = _SMART_SINGLE_RE.sub("'", text)
+    text = _SMART_DOUBLE_RE.sub('"', text)
+    return _EXAMPLE_ASIDE_RE.sub("", text)
 
 
 # --- rules that describe another scenario --------------------------------------
@@ -1496,7 +1548,7 @@ def json_shape_rule(rule: str) -> Optional[str]:
 
 _MEDIA = r"(?P<v>[\w.+-]+/[\w.+-]+(?:\s*;\s*[\w-]+\s*=\s*[\w.-]+)?)"
 _CONTENT_TYPE_RE = re.compile(
-    r"\bcontent[- ]type['\"]?(?:\s+header)?\s+(?:(?:must|should|shall|will)\s+)?"
+    r"\bcontent[- ]type['\"]?(?:\s+(?:response|reply))?(?:\s+header)?\s+(?:(?:must|should|shall|will)\s+)?"
     r"(?:be|is|equals?|equal\s+to|matches?|starts?\s+with)\s+(?:to\s+)?['\"]?" + _MEDIA
     + r"|['\"]content[- ]type\s*:\s*" + _MEDIA.replace("?P<v>", "?P<v2>") + r"\s*['\"]",
     re.IGNORECASE,
@@ -1551,6 +1603,119 @@ def each_item_field(rule: str) -> Optional[str]:
     return name
 
 
+# --- "each item contains integer id, string name, ..." ---------------------------
+
+_TYPE_ALIASES = {
+    "integer": "integer", "int": "integer", "number": "number", "string": "string",
+    "str": "string", "boolean": "boolean", "bool": "boolean", "array": "array",
+    "list": "array", "object": "object",
+}
+_TYPE_NAME = r"(?:integer|int|number|string|str|boolean|bool|array|list|object)"
+_PAIR_FIELD = r"['\"]?(?P<{n}>[A-Za-z_]\w*)['\"]?"
+_PAIR_PATTERNS = (
+    # integer id / an integer 'id' / string name (valid email)
+    re.compile(r"^(?:an?\s+)?(?P<t>" + _TYPE_NAME + r")\s+(?:field\s+)?" + _PAIR_FIELD.format(n="f")
+               + r"(?:\s*\((?P<x>[^)]*)\))?$", re.IGNORECASE),
+    # id (integer) / email (valid email)
+    re.compile(r"^" + _PAIR_FIELD.format(n="f") + r"\s*\((?P<x>[^)]*)\)$", re.IGNORECASE),
+    # id: integer / id of type integer / id as an integer
+    re.compile(r"^" + _PAIR_FIELD.format(n="f") + r"\s*(?::|\s+of\s+type|\s+as\s+an?)\s*(?P<t>"
+               + _TYPE_NAME + r")$", re.IGNORECASE),
+)
+_PAIR_LIST_RE = re.compile(
+    r"^\s+(?:has|have|contains?|includes?|with)\s+(?:the\s+)?(?:(?:fields?|keys?)\s*:?\s*)?(?P<list>.+?)\s*\.?\s*$",
+    re.IGNORECASE,
+)
+_PAIR_SPLIT_RE = re.compile(r"\s*,\s*(?:and\s+)?|\s+and\s+", re.IGNORECASE)
+
+
+def each_type_pairs(rule: str) -> Optional[List[Dict[str, Any]]]:
+    """[{"field", "type", "format"}] for "each item contains integer postId,
+    integer id, string name, email (valid email)": every type goes with its
+    own field. None unless every piece of the list is such a pair and there
+    are at least two."""
+    text = str(rule)
+    match = _EACH_RE.search(text)
+    if not match:
+        return None
+    listed = _PAIR_LIST_RE.match(text[match.end():])
+    if not listed:
+        return None
+    pairs = []
+    for piece in _PAIR_SPLIT_RE.split(listed.group("list")):
+        piece = piece.strip()
+        if not piece:
+            continue
+        for pattern in _PAIR_PATTERNS:
+            found = pattern.match(piece)
+            if found:
+                break
+        else:
+            return None
+        groups = found.groupdict()
+        type_word = groups.get("t")
+        aside = (groups.get("x") or "").strip()
+        fmt = None
+        if aside:
+            if aside.lower() in _TYPE_ALIASES and not type_word:
+                type_word = aside
+            else:
+                fmt = format_rule(f"valid {aside}", tuple(_TYPE_ALIASES))
+                if fmt is None or fmt["pattern"] is None:
+                    return None
+        if not type_word and fmt is None:
+            return None
+        pairs.append({"field": found.group("f"),
+                      "type": _TYPE_ALIASES[type_word.lower()] if type_word else None,
+                      "format": fmt})
+    return pairs if len(pairs) >= 2 else None
+
+
+# --- "url field matches request URL" ---------------------------------------------
+
+_REQUEST_URL_RE = re.compile(
+    r"\b(?:match(?:es|ing)?|equals?|equal\s+to|is|must\s+be|should\s+be|same\s+as)\s+"
+    r"(?:the\s+)?(?:request(?:ed)?|sent|actual|original)\s+(?:request\s+)?(?:url|uri)\b",
+    re.IGNORECASE,
+)
+REQUEST_URL_REASON = "Compares with the request URL, which Apitrek couldn't read here."
+
+
+def request_url_rule(rule: str) -> Optional[str]:
+    """The field a "<field> matches the request URL" rule names, or None."""
+    text = str(rule)
+    match = _REQUEST_URL_RE.search(text)
+    if not match:
+        return None
+    left = text[: match.start()]
+    field, _value = rule_field_and_value(left)
+    if field is None:
+        field = _leading_named_field(left)
+    if field is None:
+        bare = _COUNT_BARE_FIELD_RE.match(left + " is")
+        if bare and bare.group("name").lower() not in (_FILLER_NAMES | _QUANTIFIERS | {"the"}):
+            field = bare.group("name")
+    return field
+
+
+def _url_key(url: str) -> Tuple[str, str, str, Tuple]:
+    parts = urlsplit(str(url).strip())
+    return (parts.scheme.lower(), parts.netloc.lower(), parts.path or "/",
+            tuple(sorted(parse_qsl(parts.query, keep_blank_values=True))))
+
+
+def urls_match(actual: Any, sent: str) -> bool:
+    """The same URL, with query parameters in any order."""
+    if not isinstance(actual, str):
+        return False
+    if actual.strip() == str(sent).strip():
+        return True
+    try:
+        return _url_key(actual) == _url_key(sent)
+    except ValueError:
+        return False
+
+
 # --- control characters -----------------------------------------------------------
 
 _CONTROL_RULE_RE = re.compile(
@@ -1593,7 +1758,9 @@ _KIND_WORDS = {
              "positive", "non-negative", "nonnegative"},
     "format": {"format", "formatted", "use", "uses", "match", "matches", "matching", "pattern", "regex",
                "regexp", "standard", "email", "e-mail", "address", "uuid", "guid", "url",
-               "uri", "iso", "iso-8601", "date", "datetime", "timestamp", "follow", "follows"},
+               "uri", "iso", "iso-8601", "iso8601", "date", "datetime", "timestamp", "follow",
+               "follows", "rfc", "rfc5322", "rfc-5322", "rfc3339", "rfc-3339", "rfc3986",
+               "rfc-3986", "v4", "uuidv4", "uuid-v4", "conform", "conforms", "conforming"},
     "contains": {"substring", "string", "text", "word", "phrase", "item", "entry", "element"},
     "body_text": {"word", "text", "string", "phrase", "substring", "not", "never", "doesn",
                   "doesn't", "cannot", "don't"},
@@ -1615,7 +1782,10 @@ _KIND_WORDS = {
                "equal", "positive", "negative", "non-negative", "nonnegative", "integer",
                "number", "not"},
     "each": {"each", "every", "all", "item", "items", "object", "objects", "entry",
-             "entries", "element", "elements", "record", "records", "list", "array"},
+             "entries", "element", "elements", "record", "records", "list", "array", "where"},
+    "type_pairs": {"int", "str", "bool", "list", "valid", "email", "e-mail", "url", "uri",
+                   "uuid", "date", "datetime", "timestamp", "format"},
+    "request_url": {"request", "requested", "sent", "actual", "original", "url", "uri"},
     "header": {"header", "headers"},
     "request_ref": {"path", "query", "supplied", "provided", "passed", "sent", "used",
                     "specified", "url", "route", "id", "numeric", "number", "same",
@@ -1682,6 +1852,10 @@ def rule_kinds(rule: str) -> set:
         kinds.add("content_type")
     if rule_forbids_control_chars(text):
         kinds.add("control")
+    if each_type_pairs(text):
+        kinds |= {"type_pairs", "each", "type"}
+    if request_url_rule(text):
+        kinds.add("request_url")
     if format_rule(text, ("string", "number", "integer", "boolean", "array", "object")):
         kinds.add("format")
     low = text.lower()
@@ -1691,10 +1865,12 @@ def rule_kinds(rule: str) -> set:
     return kinds
 
 
-def leftover_text(rule: str, names: List[str]) -> Optional[str]:
+def leftover_text(rule: str, names: List[str], checked: Optional[str] = None) -> Optional[str]:
     """The words of ``rule`` no handler used, as written (first to last), or
     None when every meaningful word was used. ``names`` are the field names
-    and values the check used."""
+    and values the check used. ``checked`` is "status" when only the status
+    was checked (field words then don't count as used) or "field" when a
+    field was checked (status words then don't count)."""
     text = str(rule)
     blanks = [(m.start(), m.end()) for m in _QUOTED_RE.finditer(text)]
     blanks += [(m.start(), m.end()) for m in _URL_RE.finditer(text)]
@@ -1702,6 +1878,10 @@ def leftover_text(rule: str, names: List[str]) -> Optional[str]:
     blanks += [(m.start(), m.end()) for m in _REASON_RE.finditer(text)]
     blanks += [(m.start(), m.end()) for m in _ANY_CODE_RE.finditer(text)]
     kinds = rule_kinds(text)
+    if checked == "status":
+        kinds &= {"status"}
+    elif checked == "field":
+        kinds -= {"status"}
     if "status" in kinds:
         # "must return 404 when the user does not exist", "for an existing
         # user": the clause describes the request that was sent. A clause

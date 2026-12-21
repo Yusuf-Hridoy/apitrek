@@ -104,11 +104,11 @@ def test_generate_with_validation_rules():
                 "expected": {
                     "status_code": 200,
                     "validation_rules": [
-                        "id should be integer",
-                        "name should be string",
-                        "active should be boolean",
-                        "score should be number",
-                        "email should be present",
+                        "'id' should be integer",
+                        "'name' should be string",
+                        "'active' should be boolean",
+                        "'score' should be number",
+                        "'email' should be present",
                     ],
                 },
             }
@@ -125,11 +125,12 @@ def test_generate_with_validation_rules():
     data = json.loads(collection)
     exec_lines = data["item"][0]["event"][0]["script"]["exec"]
     exec_text = "\n".join(exec_lines)
-    assert 'pm.expect(jsonData["id"]).to.be.a(\'number\')' in exec_text
-    assert 'pm.expect(jsonData["name"]).to.be.a(\'string\')' in exec_text
-    assert 'pm.expect(jsonData["active"]).to.be.a(\'boolean\')' in exec_text
-    assert 'pm.expect(jsonData["score"]).to.be.a(\'number\')' in exec_text
-    assert 'pm.expect(jsonData["email"]).to.be.a(\'string\')' in exec_text
+    # Round 6: each rule runs the same checks as the app.
+    for name, word in (("id", "integer"), ("name", "string"), ("active", "boolean"),
+                       ("score", "number")):
+        assert f'"target": "{name}"' in exec_text
+        assert f'"type_word": "{word}"' in exec_text
+    assert '"target": "email"' in exec_text
 
 
 def test_generate_with_post_method_and_body():
@@ -263,7 +264,8 @@ def test_case_request_endpoint_and_headers_are_applied():
 def test_list_status_code_uses_oneOf():
     test_data = {
         "edge_cases": [
-            {"id": "TC-EDGE-01", "title": "Rate limit burst", "expected": {"status_code": [200, 429]}},
+            # Round 6: a "Rate limit burst" card is a load-tool skip.
+            {"id": "TC-EDGE-01", "title": "Accepted or queued", "expected": {"status_code": [200, 429]}},
         ]
     }
     collection = generate_postman_collection("https://api.example.com/items", "GET", test_data)
@@ -276,7 +278,7 @@ def test_list_status_code_uses_oneOf():
 def test_non_numeric_status_code_degrades_gracefully():
     test_data = {
         "positive_test_cases": [
-            {"id": "TC-1", "title": "Timeout", "expected": {"status_code": "client_timeout"}},
+            {"id": "TC-1", "title": "Odd status", "expected": {"status_code": "client_timeout"}},
         ]
     }
     collection = generate_postman_collection("https://api.example.com/items", "GET", test_data)
@@ -304,14 +306,16 @@ def test_ungroundable_assertion_is_skipped_not_faked():
     assert len(items) == 2
     # ungroundable -> skipped/manual-marked
     ungrounded_lines = items[0]["event"][0]["script"]["exec"]
-    assert any("pm.test.skip" in line and "[MANUAL]" in line for line in ungrounded_lines)
+    # Round 6: skipped with the live reason, not a generic manual marker.
+    assert any("pm.test.skip" in line and "[NOT CHECKED]" in line for line in ungrounded_lines)
     assert not any("pm.expect(pm.response.code)" in line for line in ungrounded_lines)
     # still a real request item (groundable path untouched below)
     assert "request" in items[0]
     # groundable -> real pm.expect checks
     grounded_text = "\n".join(items[1]["event"][0]["script"]["exec"])
-    assert 'pm.expect(jsonData["id"])' in grounded_text
-    assert "pm.test.skip" not in grounded_text
+    assert '"kind": "field"' in grounded_text and '"target": "id"' in grounded_text
+    # No skip up front: it is only reported as skipped if the reply can't be checked.
+    assert not any(line.startswith("pm.test.skip(") for line in items[1]["event"][0]["script"]["exec"])
 
 
 # --- skipped cases -----------------------------------------------------------

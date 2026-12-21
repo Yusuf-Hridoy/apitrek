@@ -264,15 +264,17 @@ def test_number_limits_in_exports():
     }
     script = generate_pytest_script("https://api.example.com/users/1", "GET", data)
     ast.parse(script)
-    assert 'assert isinstance(data["id"], (int, float)) and not isinstance(data["id"], bool)' in script
+    assert 'if isinstance(data["id"], bool) or not isinstance(data["id"], (int, float)):' in script
     assert 'assert data["id"] >= 1' in script
     assert 'assert data["price"] > 0' in script
     assert 'assert 1 <= data["rating"] <= 5' in script
-    assert "@pytest.mark.skip(reason='Only applies when the reply is 429.')" in script
+    # Round 6: a status condition is checked at run time, as in the app.
+    assert "if not _status_in(response.status_code, [429]):" in script
+    assert "pytest.skip('Only applies when the reply is 429.')" in script
 
     collection = json.loads(generate_postman_collection(
         "https://api.example.com/users/1", "GET", data))
-    text = json.dumps(collection)
-    assert "pm.expect(jsonData[\\\"id\\\"]).to.be.at.least(1);" in text
-    assert "pm.expect(jsonData[\\\"price\\\"]).to.be.above(0);" in text
-    assert "pm.expect(jsonData[\\\"rating\\\"]).to.be.within(1, 5);" in text
+    text = "\n".join("\n".join(item["event"][0]["script"]["exec"]) for item in collection["item"])
+    assert '"number": {"op": ">=", "n": 1.0' in text
+    assert '"number": {"op": ">", "n": 0.0' in text
+    assert '"number": {"op": "between", "low": 1.0, "high": 5.0' in text

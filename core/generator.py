@@ -11,7 +11,7 @@ from llm.mistral_client import MistralClient, MistralClientError, MistralTruncat
 from llm.ai_router import AIRouter, AllProvidersFailedError
 from llm.prompt_templates import SYSTEM_PROMPT, build_user_prompt
 from core.analyzer import build_analysis_metadata
-from core.assertion_rules import contains_rule, rule_field_and_value
+from core.assertion_rules import contains_rule, normalize_rule, rule_field_and_value
 from core.database import redact_body, redact_response_text, _is_sensitive_body_key
 from core.deterministic_generator import generate_deterministic_cases
 
@@ -348,7 +348,9 @@ def explain_grounding(rule: str, response: Any) -> Dict[str, Any]:
         )
         return ev
 
-    text = rule.strip()
+    # The same cleanup as the runner and the exports: dashes, smart quotes,
+    # "(e.g., Authorization)" asides.
+    text = normalize_rule(rule).strip()
     low = text.lower()
 
     if "valid json" in low:

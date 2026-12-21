@@ -89,11 +89,14 @@ def test_generate_with_validation_rules():
                 "expected": {
                     "status_code": 200,
                     "validation_rules": [
+                        "'id' should be integer",
+                        "'name' should be string",
+                        "'active' should be boolean",
+                        "'score' should be number",
+                        "'email' should be present",
+                        # Round 6: the app can't tell which field this
+                        # names, so the export doesn't guess either.
                         "id should be integer",
-                        "name should be string",
-                        "active should be boolean",
-                        "score should be number",
-                        "email should be present",
                     ],
                 },
             }
@@ -107,13 +110,16 @@ def test_generate_with_validation_rules():
         },
     }
     script = generate_pytest_script("https://api.example.com/items", "GET", data)
+    ast.parse(script)
     assert "assert response.status_code == 200" in script
-    assert "data = response.json()" in script
-    assert 'assert isinstance(data["id"], int)' in script
-    assert 'assert isinstance(data["name"], str)' in script
-    assert 'assert isinstance(data["active"], bool)' in script
-    assert 'assert isinstance(data["score"], (int, float))' in script
-    assert 'assert data["email"] is not None' in script
+    assert "data = _json(response)" in script
+    assert "assert _is_type(data[\"id\"], 'integer')" in script
+    assert "assert _is_type(data[\"name\"], 'string')" in script
+    assert "assert _is_type(data[\"active\"], 'boolean')" in script
+    assert "assert _is_type(data[\"score\"], 'number')" in script
+    assert 'assert isinstance(data, dict) and "email" in data, "field \'email\' MISSING"' in script
+    assert ("# Not checked: Rule not mechanically verifiable — manual review recommended "
+            "Rule: id should be integer") in script
 
 
 def test_generate_with_post_method_and_body():
@@ -270,7 +276,11 @@ def test_negative_cases_apply_their_own_request():
 
 
 def test_list_status_code_renders_in_check():
-    script = generate_pytest_script("https://api.example.com/items", "GET", PER_CASE_REQUEST)
+    # Round 6: a "Rate limit burst" card is a load-tool skip; the status
+    # rendering is checked on an ordinary card.
+    data = {"edge_cases": [{"id": "TC-EDGE-01", "title": "Accepted or queued",
+                            "expected": {"status_code": [200, 429]}}]}
+    script = generate_pytest_script("https://api.example.com/items", "GET", data)
     assert "assert response.status_code in (200, 429)" in script
     assert "== [200, 429]" not in script
 
@@ -279,7 +289,7 @@ def test_non_numeric_status_code_never_emits_bare_identifier():
     """An LLM token like `client_timeout` must not become an undefined name."""
     data = {
         "positive_test_cases": [
-            {"id": "TC-1", "title": "Timeout", "expected": {"status_code": "client_timeout"}},
+            {"id": "TC-1", "title": "Odd status", "expected": {"status_code": "client_timeout"}},
         ]
     }
     script = generate_pytest_script("https://api.example.com/items", "GET", data)
@@ -307,7 +317,7 @@ def test_ungroundable_assertion_is_skipped_not_faked():
     ast.parse(s)                                    # valid python
     assert "@pytest.mark.skip" in s                 # ungroundable -> skipped
     assert "status_code == 200  # adjust" not in s  # no fake pass
-    assert 'data["id"]' in s                        # groundable -> real check
+    assert '"id" in data' in s                      # groundable -> real check
     assert "import pytest" in s                     # skip decorator is valid
 
 

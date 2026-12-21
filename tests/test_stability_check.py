@@ -566,16 +566,22 @@ def test_full_generators_still_valid_with_stability():
         "sample_response": responses[0],
         "stability": stability,
     }
+    # Round 6: rules are read as the app reads them ("items.sku" names the
+    # list item); a field missing in some calls is a skip when absent.
+    test_data["assertions"][0]["rule"] = 'has "items.sku"'
     script = generate_pytest_script("https://api.example.com/items", "GET", test_data)
     ast.parse(script)
-    assert 'if "discount" in data:' in script
-    assert 'if data["items"]:' in script
+    guard = ("pytest.skip(\"This field was missing in some calls (stability check), "
+             "so it isn't required.\")")
+    discount = script[script.index("def test_positive_valid_request"):]
+    assert guard in discount.split("def test_assertion")[0]
+    assert guard in script[script.index("def test_assertion"):]
 
     collection = generate_postman_collection("https://api.example.com/items", "GET", test_data)
     parsed = json.loads(collection)
     assert parsed["info"]["schema"].endswith("v2.1.0/collection.json")
     item0_script = "\n".join(parsed["item"][0]["event"][0]["script"]["exec"])
-    assert 'hasOwnProperty("discount")' in item0_script
+    assert '"target": "discount"' in item0_script and '"optional": true' in item0_script
 
 
 # --- Review fixes -----------------------------------------------------------

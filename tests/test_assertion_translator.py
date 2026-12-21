@@ -141,7 +141,11 @@ def test_postman_export_only_checks_real_fields():
         parsed["item"][0]["event"][0]["script"]["exec"]
     )
     assert "jsonData.required" not in script
-    assert 'jsonData["data"][0]["first_name"]' in script
+    # Round 6: as in the app, "first_name should be a string" names no field
+    # Apitrek can read, so it is a skip with that reason.
+    assert "[NOT CHECKED] first_name should be a string" in script
+    # "is required" is left over in the app too.
+    assert "[NOT CHECKED] id field is required and should be present" in script
 
 
 def test_generate_route_includes_sample_response():
@@ -244,7 +248,7 @@ def test_full_postman_export_for_these_rules_is_valid():
     )
     parsed = json.loads(collection)  # valid v2.1 JSON
     script = "\n".join(parsed["item"][0]["event"][0]["script"]["exec"])
-    assert 'jsonData["headers"]["User-Agent"]' in script
+    assert '"target": "response.headers.User-Agent"' in script
 
 
 # --- rules whose expected value is written without quotes ---------------------
@@ -297,5 +301,6 @@ def test_unquoted_value_rules_export_valid_postman():
         generate_postman_collection("https://api.example.com/x", "GET", test_data)
     )
     script = "\n".join(parsed["item"][0]["event"][0]["script"]["exec"])
-    assert 'jsonData["args"]["num"]' in script
-    assert '"999"' not in script
+    # Round 6: the value is compared, as in the app.
+    assert '"target": "args.num", ' in script
+    assert '"expected": "999"' in script

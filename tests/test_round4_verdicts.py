@@ -236,13 +236,22 @@ def test_load_cards_need_review_and_keep_the_reply(title):
 
 def test_load_word_inside_another_word_doesnt_count():
     case = {"id": "TC-NEG-02", "category": "negative", "title": "Large payload",
-            "expected": {"status_code": 503}}
+            "expected": {"status_code": 400}}
     with patch.object(test_executor, "safe_request", return_value=reply({"id": 1})):
         run = execute_test_case(case, "https://api.example.com/x", "GET")
     assert run["outcome"] == "failed"
+    # Round 6 #3: expecting only 5xx needs a misbehaving server, never the
+    # load reason.
+    case["expected"]["status_code"] = 503
+    with patch.object(test_executor, "safe_request", return_value=reply({"id": 1})):
+        run = execute_test_case(case, "https://api.example.com/x", "GET")
+    assert run["outcome"] == "needs_review"
+    status = next(a for a in run["assertion_results"] if a["assertion"].startswith("Status"))
+    assert "mock server" in status["detail"] and "load tool" not in status["detail"]
     # Round 5 D2: "Oversized" with a small body is Needs review, but never
     # for the load reason ("load" inside "payload" doesn't count).
     case["title"] = "Oversized payload"
+    case["expected"]["status_code"] = 400
     with patch.object(test_executor, "safe_request", return_value=reply({"id": 1})):
         run = execute_test_case(case, "https://api.example.com/x", "GET")
     assert run["outcome"] == "needs_review"

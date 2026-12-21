@@ -11,9 +11,9 @@ from core.assertion_rules import (
     NOTHING_TO_CHECK_REASON,
     borrowed_value_reason,
     case_has_nothing_to_check,
-    rule_skip_reason,
 )
-from exports.assertion_translator import absent_field, pytest_assertions
+from core.test_executor import card_skip_reason
+from exports.rule_translator import PY_HELPERS, plan_rule, pytest_lines
 
 
 def _py_str_literal(value: str) -> str:
@@ -87,31 +87,37 @@ def _status_assert_line(status_code: Any) -> str:
     return "    assert response.status_code < 500  # expected status unspecified"
 
 
-def _build_assertions_for_case(case: Dict[str, Any], sample: Any, stability: Any = None) -> List[str]:
-    """Extract structured assertions from a test case."""
+def _build_assertions_for_case(case: Dict[str, Any], sample: Any, request_url: str,
+                               stability: Any = None) -> List[str]:
+    """The card's status check and its rules, read as the live runner reads
+    them. A rule the runner can't judge is a comment with its reason; a rule
+    it can judge becomes asserts (a part it can't judge doesn't decide the
+    card, as in the app)."""
     lines = []
     expected = case.get("expected", {}) or {}
     status_code = expected.get("status_code")
     if status_code is not None:
         lines.append(_status_assert_line(status_code))
 
-    validation_rules = expected.get("validation_rules")
-    if validation_rules:
-        # A rule the live runner can't judge (a condition, several cases, an
-        # unclear compound) is never turned into an assert here either.
-        checkable = []
-        for rule in validation_rules:
-            reason = rule_skip_reason(rule, assertion_card=False)
-            if reason:
-                lines.append(f"    # Not checked: {_one_line(reason)} Rule: {_one_line(rule)}")
-            else:
-                checkable.append(rule)
-        if checkable:
-            lines.extend(pytest_assertions(sample, checkable, stability))
+    data_line = False
+    for index, rule in enumerate(expected.get("validation_rules") or [], start=1):
+        plan = plan_rule(rule, assertion_card=False, request_url=request_url, stability=stability)
+        if "skip" in plan:
+            lines.append(f"    # Not checked: {_one_line(plan['skip'])} Rule: {_one_line(rule)}")
+            continue
+        if not data_line:
+            lines.append("    data = _json(response)")
+            data_line = True
+        lines.append(f"    # Rule: {_one_line(rule)}")
+        lines.append(f"    def rule_{index}():")
+        lines.extend(pytest_lines(plan, sample, indent="        "))
+        lines.append(f"    _optional(rule_{index})")
     return lines
 
 
-def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, endpoint: str, stability: Any = None) -> List[str]:
+def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, endpoint: str,
+                         method: str = "GET", sample_etag: Any = None,
+                         stability: Any = None) -> List[str]:
     """Generate test function strings from a list of test cases."""
     tests = []
     seen_names = set()
@@ -137,6 +143,14 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
         if not skip and case_has_nothing_to_check(case):
             # Needs review in Apitrek too: no expected status, no rules.
             skip = {"reason": NOTHING_TO_CHECK_REASON}
+        if not skip:
+            # Needs review in Apitrek before any reply is read (a load test,
+            # a misbehaving server, its own made-up login header, ...): a skip
+            # with that reason, never a request with a placeholder token.
+            reason = card_skip_reason({**case, "category": case.get("category") or prefix},
+                                      endpoint, method, sample_etag)
+            if reason:
+                skip = {"reason": reason}
         if skip:
             # Skipped in Apitrek too (e.g. a login test on a public endpoint):
             # export as a pytest skip, never a fake pass. The reason is escaped
@@ -183,7 +197,7 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
             request_call,
         ]
 
-        assertion_lines = _build_assertions_for_case(case, sample, stability)
+        assertion_lines = _build_assertions_for_case(case, sample, ep or endpoint, stability)
         if not assertion_lines:
             test_lines.append("    assert response is not None")
         else:
@@ -194,11 +208,8 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
     return tests
 
 
-def _has_real_assert(lines: List[str]) -> bool:
-    return any(line.strip().startswith("assert ") for line in lines)
-
-
-def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, stability: Any = None) -> List[str]:
+def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, endpoint: str,
+                              stability: Any = None) -> List[str]:
     """Generate test functions from AI assertion rules."""
     tests = []
     seen_names = set()
@@ -217,10 +228,11 @@ def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, sta
             name = f"{name}_{counter}"
         seen_names.add(name)
 
-        skip_reason = rule_skip_reason(rule, assertion_card=True)
+        # The same reading as the live runner on an assertion card.
+        plan = plan_rule(rule, assertion_card=True, request_url=endpoint, stability=stability)
+        skip_reason = plan.get("skip")
         if assertion.get("uses_request_of"):
             skip_reason = borrowed_value_reason(assertion["uses_request_of"])
-        assertion_lines = pytest_assertions(sample, [rule], stability)
         if skip_reason:
             # Same verdict as the live runner: not checkable on the baseline
             # request, so a skip with the reason, never a failing assert.
@@ -231,42 +243,18 @@ def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, sta
                 f'    """{_safe_docstring(f"[{severity}] {category}: {rule}")}"""',
                 "    pass",
             ]
-        # An absence rule ("must not expose 'password'") is checkable even
-        # though its field is, rightly, not in the sample response.
-        elif (assertion.get("grounded", True) or absent_field(rule)) \
-                and _has_real_assert(assertion_lines):
+        else:
             test_lines = [
                 "",
                 f"def {name}():",
                 f'    """{_safe_docstring(f"[{severity}] {category}: {rule}")}"""',
                 "    response = _make_request(HTTP_METHOD, ENDPOINT)",
+                "    data = _json(response)",
             ]
-            test_lines.extend(assertion_lines)
-        else:
-            test_lines = [
-                "",
-                "@pytest.mark.skip(reason=\"Not mechanically verifiable from the sample "
-                "response — requires a scenario-specific request or manual review.\")",
-                f"def {name}():",
-                f'    """{_safe_docstring(f"[{severity}] {category}: {rule}")}"""',
-                "    # This assertion describes a condition that cannot be confirmed",
-                "    # against a single baseline response. Verify manually or supply",
-                "    # a scenario request. (Marked unverified in Apitrek.)",
-                "    pass",
-            ]
+            test_lines.extend(pytest_lines(plan, sample))
         tests.append("\n".join(test_lines))
 
     return tests
-
-
-HAS_KEY_HELPER = '''def _has_key(data, key):
-    """True when key appears at any depth: dicts recursively, every list item."""
-    if isinstance(data, dict):
-        return key in data or any(_has_key(v, key) for v in data.values())
-    if isinstance(data, list):
-        return any(_has_key(v, key) for v in data)
-    return False
-'''
 
 
 def generate_pytest_script(endpoint: str, method: str, test_data: Dict[str, Any]) -> str:
@@ -292,6 +280,7 @@ def generate_pytest_script(endpoint: str, method: str, test_data: Dict[str, Any]
     edge_cases = test_data.get("edge_cases") or []
     assertions = test_data.get("assertions") or []
     sample = test_data.get("sample_response")
+    sample_etag = test_data.get("sample_etag")
     stability = test_data.get("stability")
 
     parts = [
@@ -301,8 +290,12 @@ def generate_pytest_script(endpoint: str, method: str, test_data: Dict[str, Any]
         f"Method: {_safe_docstring(method)}",
         '"""',
         "",
-        "import requests",
+        "import json",
+        "import re",
+        "from urllib.parse import parse_qsl, urlsplit",
+        "",
         "import pytest",
+        "import requests",
         "",
         f"ENDPOINT = {_py_str_literal(endpoint)}",
         f"HTTP_METHOD = {_py_str_literal(method.upper())}",
@@ -312,19 +305,22 @@ def generate_pytest_script(endpoint: str, method: str, test_data: Dict[str, Any]
 
     if positive_cases:
         parts.append("\n# --- Positive Test Cases ---")
-        parts.extend(_generate_case_tests(positive_cases, "positive", sample, endpoint, stability))
+        parts.extend(_generate_case_tests(positive_cases, "positive", sample, endpoint, method, sample_etag,
+                                          stability))
 
     if negative_cases:
         parts.append("\n# --- Negative Test Cases ---")
-        parts.extend(_generate_case_tests(negative_cases, "negative", sample, endpoint, stability))
+        parts.extend(_generate_case_tests(negative_cases, "negative", sample, endpoint, method, sample_etag,
+                                          stability))
 
     if edge_cases:
         parts.append("\n# --- Edge Cases ---")
-        parts.extend(_generate_case_tests(edge_cases, "edge", sample, endpoint, stability))
+        parts.extend(_generate_case_tests(edge_cases, "edge", sample, endpoint, method, sample_etag,
+                                          stability))
 
     if assertions:
         parts.append("\n# --- Assertions ---")
-        parts.extend(_generate_assertion_tests(assertions, sample, stability))
+        parts.extend(_generate_assertion_tests(assertions, sample, endpoint, stability))
 
     if not any([positive_cases, negative_cases, edge_cases, assertions]):
         parts.append("\ndef test_endpoint_is_reachable():")
@@ -332,7 +328,7 @@ def generate_pytest_script(endpoint: str, method: str, test_data: Dict[str, Any]
         parts.append("    response = _make_request(HTTP_METHOD, ENDPOINT)")
         parts.append("    assert response.status_code in (200, 201, 204)")
 
-    # Absence rules search the whole body: define the helper they call.
-    if any("_has_key(data," in p for p in parts):
-        parts.insert(parts.index(_build_request_helper()) + 1, HAS_KEY_HELPER)
+    # Rule checks read the reply the way Apitrek does: define the helpers.
+    if any("_json(response)" in p for p in parts):
+        parts.insert(parts.index(_build_request_helper()) + 1, PY_HELPERS)
     return "\n".join(parts)

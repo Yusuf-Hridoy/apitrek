@@ -3930,5 +3930,646 @@
     },
     "expected": "not_verifiable",
     "note": "round 5 brief: D2 'oversized' input under 100 KB"
+  },
+  {
+    "rule": "Status code is 200 and 'name' must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "name": ""
+    },
+    "expected": "fail",
+    "is_assertion_card": false,
+    "note": "review of b864462: status + field joined by and (live Wrong PASS)"
+  },
+  {
+    "rule": "Status code is 200 and 'name' must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "name": "Bob"
+    },
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "review of b864462: status + field, both checked"
+  },
+  {
+    "rule": "Status code is 200 and 'name' must not be empty",
+    "status": 500,
+    "headers": {},
+    "body": {
+      "name": "Bob"
+    },
+    "expected": "fail",
+    "is_assertion_card": false,
+    "note": "review of b864462: status part fails"
+  },
+  {
+    "rule": "status must be 200 and 'id' must equal 1 for the first user",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 2
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "review of b864462: status + value (live Wrong PASS). Both parts are checked; the value part also says \"for the first user\", which the run can't confirm, so the safety net makes it Needs review"
+  },
+  {
+    "rule": "status must be 200 and 'id' must equal 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 2
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of b864462: status + value, the value part fails"
+  },
+  {
+    "rule": "status must be 200 and 'id' must equal 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of b864462: status + value, both pass"
+  },
+  {
+    "rule": "Status 200, 'id' must be an integer",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "1"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of b864462: status + field joined by a comma"
+  },
+  {
+    "rule": "Status code is 200 and 'id' is parsable as decimal",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "review of b864462: second part not fully checked: safety net"
+  },
+  {
+    "rule": "Status code is 200 and response time is fast",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "review of b864462: second part names no field; its words are never used"
+  },
+  {
+    "rule": "Field 'email' must match RFC‑5322 email regex",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "email": "Sincere@april.biz"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of b864462: RFC 5322 is an email format word"
+  },
+  {
+    "rule": "Field 'email' must match RFC 5322 email regex",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "email": "not-an-email"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of b864462: RFC 5322 is an email format word"
+  },
+  {
+    "rule": "'email' must be a valid RFC5322 address",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "email": "Sincere@april.biz"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of b864462: RFC5322"
+  },
+  {
+    "rule": "'email' must be a standard email",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "email": "Sincere@april.biz"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of b864462: standard email"
+  },
+  {
+    "rule": "'created' must be an ISO 8601 timestamp",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "created": "2026-12-21T10:00:00Z"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of b864462: ISO 8601"
+  },
+  {
+    "rule": "'created' must be RFC 3339 formatted",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "created": "2026-12-21T10:00:00Z"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of b864462: RFC 3339"
+  },
+  {
+    "rule": "'created' must be RFC 3339 formatted",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "created": "yesterday"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of b864462: RFC 3339"
+  },
+  {
+    "rule": "'link' must be a valid RFC 3986 URL",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "link": "https://example.com/a"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of b864462: RFC 3986 URL"
+  },
+  {
+    "rule": "'link' must be a valid RFC 3986 URL",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "link": "not a url"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of b864462: RFC 3986 URL"
+  },
+  {
+    "rule": "'uid' must be a UUID v4",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "uid": "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "review of b864462: UUID v4"
+  },
+  {
+    "rule": "'uid' must be a UUID v4",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "uid": "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "review of b864462: UUID v4: version 1 is not v4"
+  },
+  {
+    "rule": "'phone' must be in E.164 format",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "phone": "+15551234567"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "review of b864462: E.164 isn't checked; wording fixed"
+  },
+  {
+    "case": {
+      "id": "TC-POS-03",
+      "category": "positive",
+      "title": "Send a Bearer token on a public endpoint",
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer abc"
+        }
+      },
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "username": "Bret",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 6: #1 live Wrong PASS: the made-up token wasn't sent"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-01",
+      "category": "negative",
+      "title": "Missing token must return 401",
+      "request": {
+        "method": "GET",
+        "headers": {}
+      },
+      "expected": {
+        "status_code": 401
+      }
+    },
+    "status": 401,
+    "headers": {},
+    "body": {
+      "error": "unauthorized"
+    },
+    "expected": "pass",
+    "note": "round 6: #1 login-negative card unchanged"
+  },
+  {
+    "rule": "url field matches request URL",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "round 6: #2 live Wrong PASS: compared on format only",
+    "request_url": "https://httpbin.org/get?name=alice&age=30"
+  },
+  {
+    "rule": "url field matches request URL",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "url": "https://httpbin.org/get?age=30&name=alice"
+    },
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "round 6: #2 query params in any order",
+    "request_url": "https://httpbin.org/get?name=alice&age=30"
+  },
+  {
+    "rule": "url field matches request URL",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "url": "https://httpbin.org/get?name=bob&age=30"
+    },
+    "expected": "fail",
+    "is_assertion_card": false,
+    "note": "round 6: #2 a different URL",
+    "request_url": "https://httpbin.org/get?name=alice&age=30"
+  },
+  {
+    "rule": "'url' must equal the requested URL",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 6: #2 requested URL",
+    "request_url": "https://httpbin.org/get?name=alice&age=30"
+  },
+  {
+    "rule": "url field matches request URL",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "url": "https://httpbin.org/get?name=alice&age=30"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": false,
+    "note": "round 6: #2 the request URL couldn't be read"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-05",
+      "category": "edge",
+      "title": "Malformed JSON response handling",
+      "request": {
+        "method": "GET",
+        "endpoint": "https://jsonplaceholder.typicode.com/comments?postId=malformed"
+      },
+      "expected": {
+        "status_code": 500
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": [],
+    "expected": "not_verifiable",
+    "note": "round 6: #3 live Wrong FAIL: needs the server to misbehave"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-06",
+      "category": "edge",
+      "title": "Malformed JSON response handling",
+      "expected": {
+        "status_code": 502
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": [],
+    "expected": "not_verifiable",
+    "note": "round 6: #3 same title expecting 502"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-07",
+      "category": "negative",
+      "title": "Not found",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 6: #3 ordinary card unchanged"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-03",
+      "category": "edge",
+      "title": "Client timeout",
+      "expected": {
+        "status_code": "client_timeout"
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "username": "Bret",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 6: #3 timeout card with no status"
+  },
+  {
+    "rule": "each item contains integer postId, integer id, string name, string email, string body",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore ex et quam laborum",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium enim quasi"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero reiciendis velit",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus enim nihil"
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 6: #4 type pairs (live message paired the wrong type)"
+  },
+  {
+    "rule": "Response is an array where each element contains integer 'userId', integer 'id', string 'title', and string 'body'",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1,
+        "id": 1,
+        "title": "sunt aut facere",
+        "body": "quia et suscipit"
+      },
+      {
+        "userId": 1,
+        "id": 2,
+        "title": "qui est esse",
+        "body": "est rerum tempore"
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 6: #4 type pairs with quoted names (live read 'id' as a value)"
+  },
+  {
+    "rule": "Response is an array where each element contains integer 'userId', integer 'id', string 'title', and string 'body'",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1,
+        "id": 1,
+        "title": "sunt aut facere",
+        "body": "quia et suscipit"
+      },
+      {
+        "userId": 1,
+        "id": "3",
+        "title": "qui est esse",
+        "body": "est rerum tempore"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 6: #4 item 1 has id '3'"
+  },
+  {
+    "rule": "each item contains integer postId, integer id, string name, string email, string body",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": "1",
+        "id": 1,
+        "name": "id labore ex et quam laborum",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium enim quasi"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 6: #4 postId is a string"
+  },
+  {
+    "rule": "each item contains integer id, string name and email (valid email)",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore ex et quam laborum",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium enim quasi"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero reiciendis velit",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus enim nihil"
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 6: #4 email (valid email) runs the email check"
+  },
+  {
+    "rule": "each item contains integer id, string name and email (valid email)",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore ex et quam laborum",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium enim quasi"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero reiciendis velit",
+        "email": "not-an-email",
+        "body": "est natus enim nihil"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 6: #4 email (valid email) runs the email check"
+  },
+  {
+    "rule": "'email' must conform to RFC 5322",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "email": "Sincere@april.biz"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 6: #5b conform to"
+  },
+  {
+    "rule": "'email' conforms to standard email format",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "email": "nope"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 6: #5b conforms to"
+  },
+  {
+    "rule": "Content‑Type response header must be 'application/json; charset=utf-8'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {},
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 6: #6 U+2011 in the header name"
+  },
+  {
+    "rule": "Content‑Type response header must be 'application/json; charset=utf-8'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/html"
+    },
+    "body": {},
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 6: #6 U+2011 in the header name"
+  },
+  {
+    "rule": "‘name’ must be a string",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "name": "Bob"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 6: #6 smart quotes"
+  },
+  {
+    "rule": "method field equals 'GET'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "method": "GET"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 6: #7 <name> field equals '<value>'"
+  },
+  {
+    "rule": "method field equals 'GET'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "method": "POST"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 6: #7 <name> field equals '<value>'"
+  },
+  {
+    "rule": "'id' must be an integer (e.g., 1 or 2)",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 6: #7 e.g. in parentheses is not a field"
+  },
+  {
+    "rule": "Must return 429 once threshold exceeded",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "username": "Bret",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 6: #7 a condition left over"
   }
 ]

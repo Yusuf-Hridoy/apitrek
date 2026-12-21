@@ -11,9 +11,9 @@ from core.assertion_rules import (
     NOTHING_TO_CHECK_REASON,
     borrowed_value_reason,
     case_has_nothing_to_check,
-    rule_skip_reason,
 )
-from exports.assertion_translator import absent_field, postman_assertions
+from core.test_executor import card_skip_reason
+from exports.rule_translator import plan_rule, postman_lines
 
 
 def _parse_url(url: str) -> Dict[str, Any]:
@@ -81,7 +81,7 @@ def _allowed_statuses(status_code: Any) -> Optional[List[int]]:
     return None
 
 
-def _build_test_script(expected: Dict[str, Any], sample: Any, stability: Any = None) -> List[str]:
+def _build_test_script(expected: Dict[str, Any], request_url: str, stability: Any = None) -> List[str]:
     """Generate Postman test-script lines from expected assertions."""
     lines: List[str] = []
     status_code = expected.get("status_code")
@@ -103,31 +103,23 @@ def _build_test_script(expected: Dict[str, Any], sample: Any, stability: Any = N
             lines.append("});")
             lines.append("")
 
-    validation_rules = expected.get("validation_rules")
-    if validation_rules:
-        # A rule the live runner can't judge is a skipped test with the
-        # reason, never an assert.
-        checkable = []
-        for rule in validation_rules:
-            reason = rule_skip_reason(rule, assertion_card=False)
-            if reason:
-                lines.append(f'pm.test.skip({json.dumps(f"[NOT CHECKED] {rule} — {reason}")}, function () {{}});')
-                lines.append("")
-            else:
-                checkable.append(rule)
-        validation_rules = checkable
-    if validation_rules:
-        assertion_lines = postman_assertions(sample, validation_rules, stability)
-        if assertion_lines:
-            lines.append(f'pm.test("Response schema is valid", function () {{')
-            lines.extend(assertion_lines)
-            lines.append("});")
-            lines.append("")
+    # Each rule is read as the live runner reads it: a rule it can't judge is
+    # a skipped test with the reason; the others run the same checks.
+    evaluator = True
+    for rule in expected.get("validation_rules") or []:
+        plan = plan_rule(rule, assertion_card=False, request_url=request_url, stability=stability)
+        if "skip" in plan:
+            lines.append(f'pm.test.skip({json.dumps(f"[NOT CHECKED] {rule} — {plan['skip']}")}, function () {{}});')
+        else:
+            lines.extend(postman_lines(plan, rule, evaluator=evaluator))
+            evaluator = False
+        lines.append("")
 
     return lines
 
 
-def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method: str, sample: Any, stability: Any = None) -> Dict[str, Any]:
+def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method: str,
+                     sample_etag: Any = None, stability: Any = None) -> Dict[str, Any]:
     """Build a Postman item from a single test case."""
     title = case.get("title", "Untitled")
     case_id = case.get("id", "")
@@ -154,8 +146,16 @@ def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method
         script_lines = [
             f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {NOTHING_TO_CHECK_REASON}")}, function () {{}});',
         ]
+    elif card_skip_reason(case, default_endpoint, default_method, sample_etag):
+        # Needs review in Apitrek before any reply is read (load test,
+        # misbehaving server, its own made-up login header, ...). The
+        # caller sets the case's category from its section.
+        reason = card_skip_reason(case, default_endpoint, default_method, sample_etag)
+        script_lines = [
+            f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {reason}")}, function () {{}});',
+        ]
     else:
-        script_lines = _build_test_script(expected, sample, stability)
+        script_lines = _build_test_script(expected, endpoint, stability)
 
     item: Dict[str, Any] = {
         "name": f"{case_id} - {title}" if case_id else title,
@@ -185,44 +185,25 @@ def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method
     return item
 
 
-def _build_assertion_item(assertion: Dict[str, Any], endpoint: str, method: str, sample: Any, stability: Any = None) -> Dict[str, Any]:
+def _build_assertion_item(assertion: Dict[str, Any], endpoint: str, method: str,
+                          stability: Any = None) -> Dict[str, Any]:
     """Build a Postman item from an assertion rule."""
     rule = assertion.get("rule", "Assertion")
     category = assertion.get("category", "general")
     severity = assertion.get("severity", "medium")
 
-    skip_reason = rule_skip_reason(rule, assertion_card=True)
+    # The same reading as the live runner on an assertion card.
+    plan = plan_rule(rule, assertion_card=True, request_url=endpoint, stability=stability)
+    skip_reason = plan.get("skip")
     if assertion.get("uses_request_of"):
         skip_reason = borrowed_value_reason(assertion["uses_request_of"])
-    assertion_lines = postman_assertions(sample, [rule], stability)
-    # The translator's generic <500 fallback (emitted when the sample response
-    # has no schema to check against) is the same fake-pass pattern as a
-    # fabricated oneOf/200 — only real field checks count as groundable.
-    schema_sample = isinstance(sample, (dict, list))
     if skip_reason:
         # Same verdict as the live runner: skipped with the reason.
         script_lines = [
             f'pm.test.skip({json.dumps(f"[NOT CHECKED] [{severity}] {category}: {rule} — {skip_reason}")}, function () {{}});',
         ]
-    # An absence rule is checkable even though its field is, rightly, not in
-    # the sample response.
-    elif (assertion.get("grounded", True) or absent_field(rule)) and schema_sample \
-            and assertion_lines:
-        script_lines = [
-            f'pm.test({json.dumps(f"[{severity}] {category}: {rule}")}, function () {{',
-        ]
-        script_lines.extend(assertion_lines)
-        script_lines.append("});")
     else:
-        # Not mechanically verifiable against the sample response — marked
-        # manual-review instead of fabricating a pass on the baseline request.
-        script_lines = [
-            f'pm.test.skip({json.dumps(f"[MANUAL] [{severity}] {category}: {rule}")}, function () {{',
-            "    // Not mechanically verifiable from the sample response —",
-            "    // verify manually or supply a scenario request.",
-            "    // (Marked unverified in Apitrek.)",
-            "});",
-        ]
+        script_lines = postman_lines(plan, f"[{severity}] {category}: {rule}")
 
     return {
         "name": f"[{severity}] {rule}",
@@ -275,19 +256,18 @@ def generate_postman_collection(
     negative_cases = test_data.get("negative_test_cases") or []
     edge_cases = test_data.get("edge_cases") or []
     assertions = test_data.get("assertions") or []
-    sample = test_data.get("sample_response")
+    sample_etag = test_data.get("sample_etag")
     stability = test_data.get("stability")
 
     items: List[Dict[str, Any]] = []
 
-    for case in positive_cases:
-        items.append(_build_case_item(case, endpoint, method, sample, stability))
-    for case in negative_cases:
-        items.append(_build_case_item(case, endpoint, method, sample, stability))
-    for case in edge_cases:
-        items.append(_build_case_item(case, endpoint, method, sample, stability))
+    for category, cases in (("positive", positive_cases), ("negative", negative_cases),
+                            ("edge", edge_cases)):
+        for case in cases:
+            case = {**case, "category": case.get("category") or category}
+            items.append(_build_case_item(case, endpoint, method, sample_etag, stability))
     for assertion in assertions:
-        items.append(_build_assertion_item(assertion, endpoint, method, sample, stability))
+        items.append(_build_assertion_item(assertion, endpoint, method, stability))
 
     if not items:
         # Minimal fallback collection with a smoke-test request
