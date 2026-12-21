@@ -13,6 +13,7 @@ cannot verify mechanically is not a pass; and a request the HTTP client or the
 SSRF guard refused is "not run", not a failure of the API.
 """
 import copy
+import json
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -31,7 +32,10 @@ from core.assertion_rules import (
     MULTI_CASE_STATUS_REASON,
     codes_text,
     condition_skip_reason,
+    body_text_rule,
     contains_rule,
+    count_matches,
+    count_rule,
     each_list_name,
     find_key_path,
     format_rule,
@@ -257,10 +261,25 @@ def _check_rule_part(
         joined = codes_text(codes)
         return status_matches(status_code, codes), f"Expected HTTP {joined}, got {status_code}", True
 
+    # "Response body contains the word 'error'": the whole body text is
+    # searched, case-sensitively.
+    body_text = body_text_rule(rule)
+    if body_text is not None:
+        return _check_body_text(response_data, *body_text)
+
+    # "'items' must have at least 2 elements": the count is checked, never
+    # passed on presence. "The response must have at least 1 item" counts the
+    # top-level list.
+    count = count_rule(rule)
+    if count is not None and count["field"] is None:
+        return _check_count("the response", response_data, count)
+
     # "'url' must contain 'Bob'": the quoted value after the verb is what the
     # field must contain, never a second field.
     contains = contains_rule(rule)
-    if contains is not None:
+    if count is not None:
+        target, expected_value, contains_value = count["field"], None, None
+    elif contains is not None:
         target, contains_value = contains
         expected_value = None
     else:
@@ -333,6 +352,16 @@ def _check_rule_part(
             if found:
                 return False, f"field '{target}' is present but must not be", True
             return True, f"field '{target}' absent", True
+        if not found and count is not None:
+            # A count that needs at least one item fails on a missing field.
+            needs_items = count_matches(0, count) is False and not count["negated"]
+            if needs_items:
+                return False, f"field '{target}' MISSING", True
+            return False, (
+                f"field '{target}' isn't in the response, so its size can't be checked."
+            ), False
+        if count is not None:
+            return _check_count(f"field '{target}'", value, count)
         if not found:
             checks_value = rule_checks_value(rule, expected_value) or contains_value is not None
             if checks_value and not rule_requires_non_empty(rule):
@@ -499,6 +528,49 @@ def _check_rule_part(
     # Field rules: dotted paths resolve through nested objects/lists.
     found, value = resolve_field_path(response_data, target)
     return _check_field(found, value)
+
+
+def _body_texts(data: Any) -> List[str]:
+    """The body as text: the raw string, or the JSON written compact and
+    spaced (the raw spacing isn't kept after parsing)."""
+    if data is None:
+        return [""]
+    if isinstance(data, str):
+        return [data]
+    try:
+        return [json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+                json.dumps(data, ensure_ascii=False)]
+    except (TypeError, ValueError):
+        return [str(data)]
+
+
+def _check_body_text(data: Any, text: str, negated: bool) -> Tuple[bool, str, bool]:
+    present = any(text in body for body in _body_texts(data))
+    if present:
+        return not negated, f"response body contains {text!r}", True
+    return negated, f"response body doesn't contain {text!r}", True
+
+
+def _count_words(count: int, chars: bool) -> str:
+    unit = "character" if chars else "item"
+    return f"{count} {unit}" + ("" if count == 1 else "s")
+
+
+def _check_count(label: str, value: Any, count: Dict[str, Any]) -> Tuple[bool, str, bool]:
+    """"at least / at most / exactly N items (or characters)"."""
+    if count["chars"]:
+        if not isinstance(value, str):
+            kind = "null" if value is None else type(value).__name__
+            return False, f"{label} is {kind}, so its characters can't be counted.", False
+    elif not isinstance(value, list):
+        kind = "null" if value is None else type(value).__name__
+        return False, f"{label} is {kind}, not a list, so its items can't be counted.", False
+    size = len(value)
+    expected = ("not " if count["negated"] else "") + f"{count['phrase']} {count['n']}"
+    has = f"{label} has {_count_words(size, count['chars'])}"
+    if count_matches(size, count):
+        return True, f"{has} ({expected})", True
+    return False, f"{has}, expected {expected}", True
 
 
 def _find_list(data: Any, path: str) -> Optional[Tuple[list, str]]:

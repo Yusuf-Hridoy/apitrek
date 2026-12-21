@@ -465,6 +465,103 @@ def contains_rule(rule: str) -> Optional[Tuple[str, str]]:
     return None
 
 
+# --- "body contains the word 'X'" rules ------------------------------------------
+
+# "Response body contains the word 'error'", "body should include 'x'",
+# "response contains the text 'x'": the whole body text is searched. A plain
+# "Response must contain 'id'" keeps its field reading.
+_BODY_TEXT_RE = re.compile(
+    r"^\s*(?:the\s+)?(?:(?P<body>(?:response\s+)?body)|response)\s+"
+    r"(?P<verb>(?:(?:must|should|shall|will|does|do|can)(?:\s+(?:not|never))?|doesn't|does\s+not"
+    r"|don't|cannot|can't|shouldn't|mustn't|never)\s+)?"
+    r"(?:contains?|includes?)\s+"
+    r"(?:(?P<word>the\s+(?:word|text|string|phrase|substring)|(?:a|any)\s+(?:word|text|string|phrase))\s+)?"
+    r"['\"](?P<value>[^'\"]+)['\"]\s*\.?\s*$",
+    re.IGNORECASE,
+)
+
+
+def body_text_rule(rule: str) -> Optional[Tuple[str, bool]]:
+    """(text, negated) when the rule searches the whole body text, or None."""
+    match = _BODY_TEXT_RE.match(str(rule))
+    if not match or not (match.group("body") or match.group("word")):
+        return None
+    verb = (match.group("verb") or "").lower()
+    negated = bool(re.search(r"\bnot\b|n't|\bnever\b|cannot", verb))
+    return match.group("value"), negated
+
+
+# --- "at least / at most / exactly N items" rules -------------------------------
+
+_COUNT_RE = re.compile(
+    r"\b(?P<op>at\s+least|at\s+most|exactly|more\s+than|fewer\s+than|less\s+than"
+    r"|no\s+more\s+than|no\s+fewer\s+than|no\s+less\s+than|a\s+minimum\s+of|a\s+maximum\s+of)"
+    r"\s+(?P<n>\d+)\s+(?P<unit>items?|entry|entries|elements?|records?|characters?|chars?)\b",
+    re.IGNORECASE,
+)
+_COUNT_OPS = {
+    "at least": ">=", "no fewer than": ">=", "no less than": ">=", "a minimum of": ">=",
+    "at most": "<=", "no more than": "<=", "a maximum of": "<=",
+    "exactly": "==", "more than": ">", "fewer than": "<", "less than": "<",
+}
+# "must not have", "doesn't contain": the verb is dropped before the
+# negation is looked for.
+_COUNT_VERB_TAIL_RE = re.compile(
+    r"(?:\s+(?:have|has|contain|contains|include|includes|hold|holds|return|returns|be))+\s*$",
+    re.IGNORECASE,
+)
+_COUNT_BARE_FIELD_RE = re.compile(
+    r"^\s*(?:the\s+)?(?P<name>[A-Za-z_]\w*)\s+(?:array\s+|list\s+)?"
+    r"(?:must|should|shall|will|has|have|contains?|includes?|holds?|returns?|is|are|does|do|can)\b",
+    re.IGNORECASE,
+)
+_TOP_LEVEL_SUBJECT_RE = re.compile(
+    r"^\s*(?:the\s+)?(?:response(?:\s+body)?|body|result|array|list)\b", re.IGNORECASE)
+
+
+def count_rule(rule: str) -> Optional[Dict[str, Any]]:
+    """{"op", "n", "phrase", "chars", "field", "negated"} for a count rule.
+
+    The field is named before the count ("'items' must have at least 2
+    elements"); "the response must have at least 1 item" (field None) counts
+    the top-level list. A count with no field Apitrek can name is None.
+    """
+    text = str(rule)
+    match = _COUNT_RE.search(text)
+    if not match:
+        return None
+    phrase = " ".join(match.group("op").lower().split())
+    left = text[: match.start()]
+    field, _value = rule_field_and_value(left)
+    if field is None:
+        # "items must have at least 2 elements": a bare name leads the rule.
+        bare = _COUNT_BARE_FIELD_RE.match(left)
+        if bare and not _is_not_a_field(bare.group("name")) and bare.group("name").lower() not in (
+                _FILLER_NAMES | _QUANTIFIERS | {"the"}):
+            field = bare.group("name")
+    if field is None or (unwrap_field_path(field) is None and field.lower() in _WRAPPER_PREFIXES):
+        if not _TOP_LEVEL_SUBJECT_RE.match(left):
+            return None
+        field = None
+    elif _TOP_LEVEL_SUBJECT_RE.match(left) and field.lower() in ("result", "array", "list"):
+        field = None
+    return {
+        "op": _COUNT_OPS[phrase],
+        "n": int(match.group("n")),
+        "phrase": phrase,
+        "chars": match.group("unit").lower().startswith("char"),
+        "field": field,
+        "negated": bool(_NEGATED_TAIL_RE.search(_COUNT_VERB_TAIL_RE.sub("", left))),
+    }
+
+
+def count_matches(count: int, rule: Dict[str, Any]) -> bool:
+    n, op = rule["n"], rule["op"]
+    ok = {">=": count >= n, "<=": count <= n, "==": count == n,
+          ">": count > n, "<": count < n}[op]
+    return not ok if rule["negated"] else ok
+
+
 # --- "each / every / all items" rules -------------------------------------------
 
 _EACH_RE = re.compile(

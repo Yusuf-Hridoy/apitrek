@@ -1960,5 +1960,274 @@
     },
     "expected": "not_verifiable",
     "note": "round 4 #7: nothing to check is not a pass (live Wrong PASS)"
+  },
+  {
+    "rule": "Response body contains the word 'error'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "msg": "an error happened"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: body text search (live Wrong FAIL: field 'error' MISSING)"
+  },
+  {
+    "rule": "Response body contains the word 'error'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "msg": "all good"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5: body text search, word absent"
+  },
+  {
+    "rule": "response body contains 'error'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "msg": "an error happened"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: body text search"
+  },
+  {
+    "rule": "Response contains the text 'error happened'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "msg": "an error happened"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: response + the text searches the body"
+  },
+  {
+    "rule": "Body should include the string 'Error'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "msg": "an error happened"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5: body text search is case-sensitive"
+  },
+  {
+    "rule": "Response body must not contain the word 'error'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "msg": "all good"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: negated body text search"
+  },
+  {
+    "rule": "Response body must not contain the word 'error'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "msg": "an error happened"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5: negated body text search, word present"
+  },
+  {
+    "rule": "The response body doesn't contain 'stack trace'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "msg": "all good"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: negated body text search"
+  },
+  {
+    "rule": "Response body contains 'Élise'",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "name": "Élise Dupont"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: body text keeps non-ASCII characters"
+  },
+  {
+    "rule": "'items' must contain at least 1 entry",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "items": []
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5: count (live Wrong PASS: present)"
+  },
+  {
+    "rule": "'items' must contain at least 1 entry",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "items": [
+        1
+      ]
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: count"
+  },
+  {
+    "rule": "'items' must have at least 2 elements",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "items": [
+        1
+      ]
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5: count (live Wrong PASS)"
+  },
+  {
+    "rule": "'items' must have at least 2 elements",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "items": [
+        1,
+        2
+      ]
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: count"
+  },
+  {
+    "rule": "'items' must have at most 2 records",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "items": [
+        1,
+        2,
+        3
+      ]
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5: count at most"
+  },
+  {
+    "rule": "'items' must have exactly 3 items",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "items": [
+        1,
+        2,
+        3
+      ]
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: count exactly"
+  },
+  {
+    "rule": "'items' must have exactly 3 items",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "items": [
+        1,
+        2
+      ]
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5: count exactly"
+  },
+  {
+    "rule": "data.users should have more than 1 entry",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "data": {
+        "users": [
+          {
+            "id": 1
+          }
+        ]
+      }
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5: count more than, dotted path"
+  },
+  {
+    "rule": "'tags' must have fewer than 3 elements",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "tags": [
+        "a",
+        "b"
+      ]
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: count fewer than"
+  },
+  {
+    "rule": "'name' must have at least 3 characters",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "name": "Al"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5: string length"
+  },
+  {
+    "rule": "'name' must have at least 3 characters",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "name": "Alice"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: string length"
+  },
+  {
+    "rule": "The response must have at least 1 item",
+    "status": 200,
+    "headers": {},
+    "body": [],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5: top-level list count"
+  },
+  {
+    "rule": "The response must have at least 1 item",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "id": 1
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5: top-level list count"
   }
 ]
