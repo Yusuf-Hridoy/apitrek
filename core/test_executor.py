@@ -16,11 +16,29 @@ import copy
 import json
 import re
 import time
+from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
 from core.assertion_rules import (
+    BAD_INPUT_ON_CARD_REASON,
+    SCHEMA_REASON,
+    SCHEMA_WORDS,
+    _EACH_RE,
+    bad_input_reason,
+    content_type_matches,
+    content_type_rule,
+    each_item_field,
+    failure_scenario_reason,
+    has_control_char,
+    json_shape_rule,
+    keys_rule,
+    leftover_text,
+    normalize_rule,
+    partly_checked_reason,
+    quoted_tokens,
+    rule_forbids_control_chars,
     AMBIGUOUS_COMPOUND_REASON,
     NOTHING_TO_CHECK_REASON,
     borrowed_value_reason,
@@ -106,15 +124,75 @@ LOAD_TEST_REASON = (
 )
 
 
+# Words that mean many requests or a slow reply whatever the expected codes
+# ("Concurrent duplicate GET requests" expecting 200, "Burst" expecting 200
+# or 429).
+_ALWAYS_LOAD_WORDS_RE = re.compile(
+    r"\bconcurren|\bparallel\b|\bthreads?\b|\bsimultaneous|\bduplicate\s+(?:\w+\s+)?requests?\b|"
+    r"\bburst|\bflood|\brate[ -]?limit|\btime[ -]?outs?\b|\bretry|\bretries\b|\bbackoff\b",
+    re.IGNORECASE,
+)
+
+
 def _needs_load_tool(test_case: Dict[str, Any], expected_codes: List[int]) -> bool:
-    """True for a test card that expects only 408/429/502/503/504 and talks
-    about a burst, a rate limit, a timeout or load."""
-    if test_case.get("rule") or not expected_codes:
-        return False
-    if not set(expected_codes) <= _LOAD_ONLY_CODES:
+    """True for a test card about a burst, concurrency, a rate limit, a
+    timeout or a retry (any expected codes), or one that expects only
+    408/429/502/503/504 and talks about load."""
+    if test_case.get("rule"):
         return False
     text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
+    if _ALWAYS_LOAD_WORDS_RE.search(text):
+        return True
+    if not expected_codes or not set(expected_codes) <= _LOAD_ONLY_CODES:
+        return False
     return bool(_LOAD_WORDS_RE.search(text))
+
+
+MADE_UP_ETAG_REASON = (
+    "This test sends a made-up ETag, so a 304 was never possible. "
+    "Fetch the real ETag first to check caching."
+)
+SHORT_LONG_INPUT_REASON = (
+    "The input this test sends isn't actually long, so the limit was never reached."
+)
+_LONG_WORDS_RE = re.compile(r"\b(?:long|oversized|exceed\w*|too\s+large)\b", re.IGNORECASE)
+_LONG_URL_CHARS = 2000
+_LARGE_BODY_BYTES = 100 * 1024
+
+
+def _unmet_condition_reason(
+    test_case: Dict[str, Any],
+    expected_codes: List[int],
+    url: str,
+    req_headers: Dict[str, Any],
+    req_body: Any,
+    sample_etag: Optional[str],
+) -> Optional[str]:
+    """Why a test card didn't send the condition it tests, or None.
+
+    - expecting 304 with an If-None-Match that isn't the real ETag of the
+      fetched sample;
+    - expecting 413/414, or titled "long"/"oversized"/"exceeding"/"too large",
+      while the URL is under 2,000 characters and the body under 100 KB.
+    """
+    if test_case.get("rule"):
+        return None
+    expected_codes = expected_codes or []
+    if 304 in expected_codes:
+        sent = next((v for k, v in (req_headers or {}).items()
+                     if str(k).lower() == "if-none-match"), None)
+        if sent is not None and (not sample_etag or str(sent).strip() != str(sample_etag).strip()):
+            return MADE_UP_ETAG_REASON
+    title = str(test_case.get("title") or "")
+    if {413, 414} & set(expected_codes) or _LONG_WORDS_RE.search(title):
+        try:
+            body_size = 0 if req_body is None else len(
+                json.dumps(req_body, ensure_ascii=False).encode("utf-8"))
+        except (TypeError, ValueError):
+            body_size = len(str(req_body).encode("utf-8"))
+        if len(str(url)) < _LONG_URL_CHARS and body_size < _LARGE_BODY_BYTES:
+            return SHORT_LONG_INPUT_REASON
+    return None
 
 
 def _get_expected_status(test_case: Dict[str, Any]) -> Any:
@@ -177,7 +255,7 @@ def _run_assertion_rule(
     verifiable=False so the UI can distinguish them from real passes — they
     never count as passed checks.
     """
-    rule = str(rule)
+    rule = normalize_rule(rule)
     conditional = False
 
     # "When 429 is returned, ..." only applies to that status. On any other
@@ -202,24 +280,36 @@ def _run_assertion_rule(
     if inline is not None:
         return False, inline, False
 
+    # "schema validation fails due to missing 'email'": a failure or a
+    # mocked server, not the reply this run got.
+    scenario = failure_scenario_reason(rule, assertion_card)
+    if scenario is not None:
+        return False, scenario, False
+
     # "200 on success; 401 on auth failure" — one run can't decide it.
     whole_status = status_code_rule(rule)
     if whole_status is not None and whole_status["multi_case"]:
         return False, MULTI_CASE_STATUS_REASON, False
 
+    # "Returns an error for malformed requests" on an assertion card: the
+    # plain run never sent that request.
+    error_status_only = whole_status is not None and all(
+        is_error_code(c) for c in whole_status["codes"])
+    if assertion_card and not error_status_only:
+        bad_input = bad_input_reason(rule)
+        if bad_input is not None:
+            return False, bad_input, False
+
     parts = split_rule(rule)
     if parts is None:
         return False, AMBIGUOUS_COMPOUND_REASON, False
-    if len(parts) == 1:
-        return _check_rule_part(
-            parts[0], response_data, status_code, response_headers,
-            assertion_card, conditional, request_url,
-        )
     results = [
-        _check_rule_part(part, response_data, status_code, response_headers,
-                         assertion_card, conditional, request_url)
+        _check_whole_part(part, response_data, status_code, response_headers,
+                          assertion_card, conditional, request_url)
         for part in parts
     ]
+    if len(results) == 1:
+        return results[0]
     # The same reason twice ("Rule not mechanically verifiable · Rule not
     # mechanically verifiable") is shown once.
     detail = " · ".join(dict.fromkeys(r[1] for r in results))
@@ -230,7 +320,7 @@ def _run_assertion_rule(
     return False, detail, False
 
 
-def _check_rule_part(
+def _check_whole_part(
     rule: str,
     response_data: Any,
     status_code: int,
@@ -239,8 +329,42 @@ def _check_rule_part(
     conditional: bool,
     request_url: Optional[str] = None,
 ) -> Tuple[bool, str, bool]:
-    """Check one part of a rule: a status expectation or one field."""
-    lowered = rule.lower()
+    """Check one part, then make sure the check covered the whole part: a
+    pass or fail with meaningful words left over becomes Needs review."""
+    names: List[str] = []
+    ok, detail, verifiable = _check_rule_part(
+        rule, response_data, status_code, response_headers,
+        assertion_card, conditional, request_url, names,
+    )
+    if not verifiable:
+        return ok, detail, verifiable
+    leftover = leftover_text(rule, names)
+    if leftover is not None:
+        return False, partly_checked_reason(detail, leftover), False
+    return ok, detail, verifiable
+
+
+def _check_rule_part(
+    rule: str,
+    response_data: Any,
+    status_code: int,
+    response_headers: Any,
+    assertion_card: bool,
+    conditional: bool,
+    request_url: Optional[str] = None,
+    names: Optional[List[str]] = None,
+) -> Tuple[bool, str, bool]:
+    """Check one part of a rule: a status expectation or one field.
+
+    ``names`` collects the field names and values the check used, so the
+    caller can tell which words of the rule were left over."""
+    if names is None:
+        names = []
+    # "each object has string title": the words of the "each" phrase are not
+    # a type to check.
+    each_phrase = _EACH_RE.search(rule)
+    lowered = (rule[: each_phrase.start()] + " " + rule[each_phrase.end():]).lower() \
+        if each_phrase else rule.lower()
 
     # "must not return 500" / "must never return 5xx": passes unless that
     # status came back. Checked on assertion cards too.
@@ -263,10 +387,29 @@ def _check_rule_part(
         joined = codes_text(codes)
         return status_matches(status_code, codes), f"Expected HTTP {joined}, got {status_code}", True
 
+    # "Response is a JSON array": the shape of the whole body.
+    shape = json_shape_rule(rule)
+    if shape is not None:
+        return _check_json_shape(response_data, shape)
+
+    # "Content-Type must be application/json": the reply header, case
+    # ignored, media type only unless the rule names a charset.
+    media = content_type_rule(rule)
+    if media is not None:
+        names.append(media)
+        return _check_content_type(response_headers, media)
+
+    # "response.args contains only name and age", "contains the keys a, b".
+    keys = keys_rule(rule)
+    if keys is not None:
+        names.extend([keys["field"]] + keys["names"])
+        return _check_keys(response_data, keys)
+
     # "Response body contains the word 'error'": the whole body text is
     # searched, case-sensitively.
     body_text = body_text_rule(rule)
     if body_text is not None:
+        names.append(body_text[0])
         return _check_body_text(response_data, *body_text)
 
     # "'items' must have at least 2 elements": the count is checked, never
@@ -294,8 +437,12 @@ def _check_rule_part(
     if target is None and conditional:
         # "On 401, a WWW-Authenticate header must be present"
         target = unquoted_named_target(rule)
+    if target is None and each_phrase:
+        # "each item contains integer id"
+        target = each_item_field(rule)
     if target is None:
         return False, "Rule not mechanically verifiable — manual review recommended", False
+    names.extend([target, expected_value, contains_value])
     wants_absent = rule_implies_absence(rule)
 
     # "equal to the numeric ID supplied in the path": compare with the value
@@ -313,6 +460,18 @@ def _check_rule_part(
     unwrapped = unwrap_field_path(target) or target
     segments = unwrapped.split(".")
     header_path = len(segments) > 1 and segments[0].lower() == "headers"
+
+    # "response.schema matches expected fields": no schema was given.
+    if segments[0].lower() in SCHEMA_WORDS and not resolve_field_path(response_data, target)[0]:
+        return False, SCHEMA_REASON, False
+
+    # "response.headers contain Accept header value": the header is named
+    # outside the path.
+    if segments == ["headers"] or (len(segments) == 1 and segments[0].lower() == "headers"):
+        name = _named_header(rule, target)
+        if name is not None:
+            names.append(name)
+            return _check_named_header(name, response_data, response_headers, wants_absent)
 
     def _value_repr(value: Any, redact: bool = False) -> str:
         # Compare quietly; truncate long values. A header value, and any
@@ -337,6 +496,18 @@ def _check_rule_part(
         if not present:
             return False, f"header '{name}' MISSING", True
         detail = f"header '{name}' present"
+        if number is not None:
+            # "'Retry-After' header must be at least 1": compared as a number.
+            # The value is never shown.
+            actual = str(header_map[str(name).lower()]).strip()
+            if not _NUMERIC_TEXT_RE.match(actual):
+                if _looks_like_http_date(actual):
+                    return False, f"header '{name}' is a date, so it wasn't compared as a number.", False
+                return False, f"header '{name}' isn't a number, so it wasn't compared.", False
+            expected_text = ("not " if number["negated"] else "") + number["text"]
+            if number_matches(float(actual), number):
+                return True, f"header '{name}' value is {expected_text}", True
+            return False, f"header '{name}' value isn't {expected_text}", True
         if contains_value is not None:
             # Header values compare case-insensitively; the value is never shown.
             actual = str(header_map[str(name).lower()])
@@ -418,6 +589,11 @@ def _check_rule_part(
             if is_empty_value(value):
                 return False, f"field '{target}' is empty", True
             detail += ", not empty"
+        # "without control characters": no \x00-\x1f or \x7f in the string.
+        if rule_forbids_control_chars(rule) and isinstance(value, str):
+            if has_control_char(value):
+                return False, f"field '{target}' has a control character", True
+            detail += ", no control characters"
         # "'name' must not contain spaces": a negated value rule Apitrek
         # can't check is never passed on presence alone.
         if rule_negates_field_value(rule):
@@ -590,6 +766,101 @@ def _check_count(label: str, value: Any, count: Dict[str, Any]) -> Tuple[bool, s
     if count_matches(size, count):
         return True, f"{has} ({expected})", True
     return False, f"{has}, expected {expected}", True
+
+
+_NUMERIC_TEXT_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+
+
+def _looks_like_http_date(text: str) -> bool:
+    try:
+        return parsedate_to_datetime(text) is not None
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
+def _check_json_shape(data: Any, shape: str) -> Tuple[bool, str, bool]:
+    want = list if shape == "array" else dict
+    kind = {list: "array", dict: "object", str: "text", type(None): "empty"}.get(type(data), type(data).__name__)
+    if isinstance(data, want):
+        return True, f"the response is a JSON {shape}", True
+    return False, f"the response is {'a JSON ' + kind if kind in ('array', 'object') else kind}, not a JSON {shape}", True
+
+
+def _check_content_type(response_headers: Any, media: str) -> Tuple[bool, str, bool]:
+    try:
+        header_map = {str(k).lower(): v for k, v in (response_headers or {}).items()}
+    except Exception:
+        return False, "The reply headers couldn't be read, so Content-Type wasn't checked.", False
+    if "content-type" not in header_map:
+        return False, "header 'Content-Type' MISSING", True
+    if content_type_matches(header_map["content-type"], media):
+        return True, f"header 'Content-Type' matches {media!r}", True
+    return False, f"header 'Content-Type' doesn't match {media!r}", True
+
+
+def _check_keys(data: Any, keys: Dict[str, Any]) -> Tuple[bool, str, bool]:
+    """"contains only a and b" (exact) or "contains the keys a, b" (all present)."""
+    field = keys["field"]
+    label = f"field '{field}'" if field else "the response"
+    if field:
+        found, value = resolve_field_path(data, field)
+        if not found:
+            return False, f"field '{field}' MISSING", True
+    else:
+        value = data
+    if not isinstance(value, dict):
+        kind = "null" if value is None else type(value).__name__
+        return False, f"{label} is {kind}, not an object, so its keys can't be checked.", False
+    wanted = keys["names"]
+    missing = [k for k in wanted if k not in value]
+    extra = [k for k in value if k not in wanted] if keys["exact"] else []
+    problems = []
+    if extra:
+        problems.append(f"{label} has extra keys: {', '.join(map(str, extra))}")
+    if missing:
+        problems.append(f"{label} is missing keys: {', '.join(missing)}")
+    if problems:
+        return False, " · ".join(problems), True
+    which = "exactly the keys" if keys["exact"] else "all keys"
+    return True, f"{label} has {which}: {', '.join(wanted)}", True
+
+
+_NAMED_HEADER_RE = re.compile(r"\b([A-Za-z][\w-]*)\s+header\b", re.IGNORECASE)
+
+
+def _named_header(rule: str, target: str) -> Optional[str]:
+    """The header a "response.headers contain Accept header" rule names."""
+    for token in quoted_tokens(rule):
+        token = token.strip()
+        if token and token.lower() != str(target).lower() and re.match(r"^[A-Za-z][\w-]*$", token):
+            return token
+    for match in _NAMED_HEADER_RE.finditer(rule):
+        if match.group(1).lower() not in ("the", "a", "an", "response", "headers", "header"):
+            return match.group(1)
+    return None
+
+
+def _check_named_header(name: str, data: Any, response_headers: Any,
+                        wants_absent: bool) -> Tuple[bool, str, bool]:
+    """An echo service (httpbin) returns the request headers in the body:
+    look there first, else at the reply headers. Values are never shown."""
+    found, echoed = resolve_field_path(data, "headers")
+    if found and isinstance(echoed, dict):
+        where = "the echoed request headers in the body"
+        present = any(str(k).lower() == name.lower() for k in echoed)
+    else:
+        where = "the reply headers"
+        try:
+            present = any(str(k).lower() == name.lower() for k in (response_headers or {}))
+        except Exception:
+            return False, "The reply headers couldn't be read.", False
+    if wants_absent:
+        if present:
+            return False, f"header '{name}' present in {where}, expected absent", True
+        return True, f"header '{name}' absent from {where}", True
+    if present:
+        return True, f"header '{name}' present in {where}", True
+    return False, f"header '{name}' MISSING from {where}", True
 
 
 def _number_text(value: Any) -> str:
@@ -822,9 +1093,13 @@ def execute_test_case(
     method: str,
     headers: Optional[Dict[str, Any]] = None,
     body: Optional[Dict[str, Any]] = None,
+    sample_etag: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Execute a single test case against the live API.
+
+    ``sample_etag`` is the ETag of the auto-fetched sample response, when it
+    had one: a 304 test is judged only when it sends that real ETag.
 
     Returns a structured result dict; never raises. Each result carries an
     ``outcome`` (passed / failed / needs_review / not_run / skipped) alongside
@@ -860,6 +1135,7 @@ def execute_test_case(
     url = endpoint
     req_method = (method or "GET").upper()
     load_test = _needs_load_tool(test_case, expected_codes)
+    unjudged_reason = LOAD_TEST_REASON if load_test else None
 
     start = time.perf_counter()
     try:
@@ -874,6 +1150,9 @@ def execute_test_case(
                 req_method, url, req_headers, req_body, test_credentials
             ),
         })
+        if unjudged_reason is None:
+            unjudged_reason = _unmet_condition_reason(
+                test_case, expected_codes, url, req_headers, req_body, sample_etag)
         for note in fallback_notes:
             assertion_results.append({
                 "kind": "info",
@@ -905,13 +1184,14 @@ def execute_test_case(
                 "detail": f"Expected HTTP {joined}, got {actual_status}",
             })
 
-        if load_test:
-            # One request can't show a burst or a timeout: the reply is
+        if unjudged_reason:
+            # One request can't show a burst or a timeout, and a test that
+            # didn't send its condition can't show its result: the reply is
             # recorded, the status isn't judged.
             for entry in assertion_results:
                 if entry.get("kind") != "info" and "verifiable" not in entry:
                     entry["verifiable"] = False
-                    entry["detail"] = f"{entry['detail']} · {LOAD_TEST_REASON}"
+                    entry["detail"] = f"{entry['detail']} · {unjudged_reason}"
 
         expected = test_case.get("expected") or {}
         for rule in expected.get("validation_rules") or []:
@@ -971,8 +1251,9 @@ def execute_test_case(
         checks = [a for a in assertion_results if a.get("kind") != "info"]
         verifiable_checks = [a for a in checks if a.get("verifiable", True)]
         unverifiable = [a for a in checks if a.get("verifiable") is False]
-        if load_test:
-            # A burst/timeout test is never judged on one request.
+        if unjudged_reason:
+            # A burst/timeout test is never judged on one request, nor a test
+            # that didn't send the condition it tests.
             outcome = "needs_review"
         elif any(not a["passed"] for a in verifiable_checks):
             outcome = "failed"
@@ -1004,6 +1285,7 @@ def execute_test_suite(
     method: str,
     headers: Optional[Dict[str, Any]] = None,
     body: Optional[Dict[str, Any]] = None,
+    sample_etag: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Execute a list of test cases sequentially.
 
@@ -1012,7 +1294,8 @@ def execute_test_suite(
     not failures.
     """
     results = [
-        execute_test_case(tc, endpoint, method, headers=headers, body=body)
+        execute_test_case(tc, endpoint, method, headers=headers, body=body,
+                          sample_etag=sample_etag)
         for tc in test_cases
     ]
     passed = sum(1 for r in results if r["outcome"] == "passed")

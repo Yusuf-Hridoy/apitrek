@@ -364,9 +364,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         try {
+            // One id per Generate: a retried slow request (by a proxy) returns
+            // the first result instead of making a second session.
             const res = await fetch('/generate-tests', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Apitrek-Request-Id': newRequestId() },
                 body: JSON.stringify({
                     endpoint,
                     method,
@@ -970,16 +972,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function executeOne(entry) {
         const { headers, body } = getRequestExtras();
+        // Base64, like the exports: SQL-injection and path-traversal cards
+        // would otherwise be blocked by the hosting firewall.
         const res = await fetch('/api/execute-single', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+            body: encodeExportBody({
                 endpoint: document.getElementById('endpoint').value.trim(),
                 method: document.getElementById('method').value,
                 headers,
                 body,
                 test_case: { ...entry.data, category: entry.category },
                 session_id: lastSessionId,
+                sample_etag: (lastResult && lastResult.sample_etag) || null,
             }),
         });
         const data = await res.json().catch(() => ({}));
@@ -2601,6 +2606,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Any non-OK /generate-tests reply: the server's detail when it sent
     // one, otherwise one plain message.
+    function newRequestId() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+            return window.crypto.randomUUID();
+        }
+        return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    }
+
     function generateErrorMessage(data) {
         const detail = data && data.detail;
         if (typeof detail === 'string' && detail.trim()) return detail;

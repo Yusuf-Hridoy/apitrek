@@ -18,7 +18,14 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.assertion_rules import rule_field_and_value, rule_implies_absence, unwrap_field_path
+from core.assertion_rules import (
+    count_rule,
+    normalize_rule,
+    number_rule,
+    rule_field_and_value,
+    rule_implies_absence,
+    unwrap_field_path,
+)
 
 # path segments; each element is (key, is_list) so we can build correct accessors
 FieldPath = Tuple[Tuple[str, bool], ...]
@@ -304,6 +311,58 @@ def _py_checks(acc: str, py_type: Optional[str], info: Optional[dict]) -> List[s
     return checks
 
 
+def _num(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
+
+
+_PY_OPS = {">=": ">=", "<=": "<=", ">": ">", "<": "<"}
+
+
+def _number_limit(rule: str, sample_value: Any) -> Optional[Dict[str, Any]]:
+    """The number limit a rule sets on a numeric field, as the live checker
+    reads it, or None. Count and length rules are never number limits."""
+    text = normalize_rule(rule)
+    if count_rule(text) is not None:
+        return None
+    limit = number_rule(text)
+    if limit is None:
+        return None
+    if isinstance(sample_value, bool) or not isinstance(sample_value, (int, float)):
+        return None
+    return limit
+
+
+def _py_number_checks(acc: str, limit: Dict[str, Any]) -> List[str]:
+    kind = "int" if limit.get("integer") else "(int, float)"
+    checks = [f"assert isinstance({acc}, {kind}) and not isinstance({acc}, bool)"]
+    if limit["op"] == "between":
+        cond = f"{_num(limit['low'])} <= {acc} <= {_num(limit['high'])}"
+    else:
+        cond = f"{acc} {_PY_OPS[limit['op']]} {_num(limit['n'])}"
+    checks.append(f"assert not ({cond})" if limit["negated"] else f"assert {cond}")
+    return checks
+
+
+def _js_number_checks(acc: str, limit: Dict[str, Any]) -> List[str]:
+    checks = [f"pm.expect({acc}).to.be.a('number');"]
+    if limit.get("integer"):
+        checks.append(f"pm.expect(Number.isInteger({acc})).to.be.true;")
+    if limit["op"] == "between":
+        low, high = _num(limit["low"]), _num(limit["high"])
+        if limit["negated"]:
+            checks.append(f"pm.expect({acc} >= {low} && {acc} <= {high}).to.be.false;")
+        else:
+            checks.append(f"pm.expect({acc}).to.be.within({low}, {high});")
+        return checks
+    n = _num(limit["n"])
+    if limit["negated"]:
+        checks.append(f"pm.expect({acc} {_PY_OPS[limit['op']]} {n}).to.be.false;")
+        return checks
+    chai = {">=": "at.least", "<=": "at.most", ">": "above", "<": "below"}[limit["op"]]
+    checks.append(f"pm.expect({acc}).to.be.{chai}({n});")
+    return checks
+
+
 def _emit_guarded(
     lines: List[str], guards: List[Tuple[str, str]], checks: List[str], indent: str
 ) -> None:
@@ -373,6 +432,10 @@ def pytest_assertions(response: Any, rules: List[str], stability: Optional[dict]
         lines.append(f"{base}# Validation: {rule_comment}")
         guards = _py_guard_segments(path, prefix_acc, info, stability)
         checks = _py_checks(a, t, info)
+        limit = _number_limit(rule, fields[path])
+        if limit is not None:
+            # "'id' must be at least 1": the value is compared, as live.
+            checks = [c for c in checks if "isinstance" not in c] + _py_number_checks(a, limit)
         _emit_guarded(lines, guards, checks, base)
 
     # 2) schema baseline for top-level real fields not already covered
@@ -510,6 +573,9 @@ def postman_assertions(response: Any, rules: List[str], stability: Optional[dict
         t = _jstype(fields[path])
         info = _flaky_for(_dotted(path), stability)
         checks = _js_checks(a, t, info)
+        limit = _number_limit(rule, fields[path])
+        if limit is not None:
+            checks = [c for c in checks if ".to.be.a(" not in c] + _js_number_checks(a, limit)
         _emit_js_guarded(lines, _js_guard_segments(path, prefix, info, stability), checks, base)
 
     for path, v in fields.items():

@@ -10,10 +10,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from core.test_executor import execute_test_case, execute_test_suite
 from core.url_guard import validate_public_url, BlockedURLError
+from web.b64_body import parse_body
 from web.limiter import limiter, LIMIT_EXECUTE_SUITE, LIMIT_EXECUTE_SINGLE
 from core.database import save_execution_results, get_session
 
@@ -53,6 +55,9 @@ class ExecuteRequest(BaseModel):
     session_id: Optional[int] = Field(
         default=None, description="Session to attach execution results to"
     )
+    sample_etag: Optional[str] = Field(
+        default=None, description="ETag of the auto-fetched sample response"
+    )
 
 
 class ExecuteSingleRequest(BaseModel):
@@ -63,6 +68,9 @@ class ExecuteSingleRequest(BaseModel):
     test_case: Dict[str, Any] = Field(..., description="Single test case to execute")
     session_id: Optional[int] = Field(
         default=None, description="Session to attach the execution result to"
+    )
+    sample_etag: Optional[str] = Field(
+        default=None, description="ETag of the auto-fetched sample response"
     )
 
 
@@ -121,6 +129,7 @@ def execute_tests(request: Request, payload: ExecuteRequest) -> Dict[str, Any]:
             method=payload.method.upper(),
             headers=payload.headers,
             body=payload.body,
+            sample_etag=payload.sample_etag,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Test execution failed: {e}")
@@ -135,8 +144,17 @@ def execute_tests(request: Request, payload: ExecuteRequest) -> Dict[str, Any]:
 
 @router.post("/execute-single")
 @limiter.limit(LIMIT_EXECUTE_SINGLE)
-def execute_single(request: Request, payload: ExecuteSingleRequest) -> Dict[str, Any]:
-    """Execute a single test case and return its result."""
+async def execute_single(request: Request) -> Dict[str, Any]:
+    """Execute a single test case and return its result.
+
+    The body may be raw JSON or ``{"data_b64": ...}``: test cards carry
+    attack text (SQL injection, path traversal) the hosting firewall blocks,
+    so the browser always sends base64."""
+    payload = await parse_body(request, ExecuteSingleRequest)
+    return await run_in_threadpool(_execute_single, payload)
+
+
+def _execute_single(payload: ExecuteSingleRequest) -> Dict[str, Any]:
     if not payload.endpoint or not payload.endpoint.strip():
         raise HTTPException(status_code=422, detail="Endpoint is required.")
 
@@ -153,6 +171,7 @@ def execute_single(request: Request, payload: ExecuteSingleRequest) -> Dict[str,
             method=payload.method.upper(),
             headers=payload.headers,
             body=payload.body,
+            sample_etag=payload.sample_etag,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Test execution failed: {e}")

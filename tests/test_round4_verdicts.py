@@ -235,11 +235,20 @@ def test_load_cards_need_review_and_keep_the_reply(title):
 
 
 def test_load_word_inside_another_word_doesnt_count():
-    case = {"id": "TC-NEG-02", "category": "negative", "title": "Oversized payload",
+    case = {"id": "TC-NEG-02", "category": "negative", "title": "Large payload",
             "expected": {"status_code": 503}}
     with patch.object(test_executor, "safe_request", return_value=reply({"id": 1})):
         run = execute_test_case(case, "https://api.example.com/x", "GET")
     assert run["outcome"] == "failed"
+    # Round 5 D2: "Oversized" with a small body is Needs review, but never
+    # for the load reason ("load" inside "payload" doesn't count).
+    case["title"] = "Oversized payload"
+    with patch.object(test_executor, "safe_request", return_value=reply({"id": 1})):
+        run = execute_test_case(case, "https://api.example.com/x", "GET")
+    assert run["outcome"] == "needs_review"
+    status = next(a for a in run["assertion_results"] if a["assertion"].startswith("Status"))
+    assert "isn't actually long" in status["detail"]
+    assert "load tool" not in status["detail"]
 
 
 def test_nothing_to_check_is_needs_review_and_skipped_in_exports():

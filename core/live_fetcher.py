@@ -202,7 +202,7 @@ def fetch_with_status(
     caller can classify the endpoint's auth state.
 
     Returns:
-        {"status": int, "body": <parsed JSON or None>}
+        {"status": int, "body": <parsed JSON or None>, "etag": <ETag header or None>}
 
     Raises:
         LiveFetchError: For 5xx, timeouts, blocked URLs, oversized responses,
@@ -217,4 +217,9 @@ def fetch_with_status(
             parsed = None
         if isinstance(parsed, (dict, list)):
             body = parsed
-    return {"status": response.status_code, "body": body}
+    try:
+        etag = response.headers.get("ETag")
+    except Exception:
+        etag = None
+    return {"status": response.status_code, "body": body,
+            "etag": etag if isinstance(etag, str) and etag else None}

@@ -2,10 +2,13 @@
 FastAPI route for generating API test cases.
 Reuses Phase 1 core engine.
 """
+import copy
 import logging
 import sys
+import threading
+import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -24,7 +27,7 @@ from core.stability_check import (
     compare_responses,
     stability_skipped,
 )
-from web.client_id import ensure_browser_id
+from web.client_id import browser_id, ensure_browser_id
 from web.limiter import limiter, LIMIT_GENERATE
 from core.database import save_session, save_test_cases, delete_session
 
@@ -123,6 +126,31 @@ class GenerateRequest(BaseModel):
 
 GENERATE_FAILED_MESSAGE = "Generate didn't work this time. Try again."
 
+# A slow Generate can be retried by something between the browser and the
+# app, which made two History sessions and doubled the AI cost. The browser
+# sends one X-Apitrek-Request-Id per Generate; a repeat with the same id (for
+# the same browser) gets the first result, and no new session, for 5 minutes.
+REQUEST_ID_HEADER = "X-Apitrek-Request-Id"
+REQUEST_ID_TTL_SECONDS = 5 * 60
+_REQUEST_ID_WAIT_SECONDS = 120
+_request_lock = threading.Lock()
+_recent_requests: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+
+def _claim_request(key: Tuple[str, str]) -> Tuple[bool, Dict[str, Any]]:
+    """(first, entry): ``first`` is True when this id hasn't been seen."""
+    now = time.monotonic()
+    with _request_lock:
+        for old in [k for k, v in _recent_requests.items()
+                    if now - v["at"] > REQUEST_ID_TTL_SECONDS]:
+            _recent_requests.pop(old, None)
+        entry = _recent_requests.get(key)
+        if entry is not None:
+            return False, entry
+        entry = {"at": now, "done": threading.Event(), "result": None}
+        _recent_requests[key] = entry
+        return True, entry
+
 
 @router.post("/generate-tests")
 @limiter.limit(LIMIT_GENERATE)
@@ -133,13 +161,42 @@ def generate_tests(request: Request, response: Response, payload: GenerateReques
     An unexpected error is logged (type and message) and answered with a
     plain 500 the browser can show, never a bare crash.
     """
+    request_id = (request.headers.get(REQUEST_ID_HEADER) or "").strip()[:100]
+    entry = None
+    if request_id:
+        first, entry = _claim_request((browser_id(request) or "", request_id))
+        if not first:
+            # Wait for the first request (it may still be running), then
+            # answer with its result. If it failed, generate normally.
+            entry["done"].wait(_REQUEST_ID_WAIT_SECONDS)
+            if entry["result"] is not None:
+                logger.warning("duplicate generate request ignored")
+                return copy.deepcopy(entry["result"])
+            entry = None
     try:
-        return _generate_tests(request, response, payload)
+        result = _generate_tests(request, response, payload)
     except HTTPException:
+        _release_request(entry)
         raise
     except Exception as e:
+        _release_request(entry)
         logger.error("Generate failed: %s: %s", type(e).__name__, e)
         raise HTTPException(status_code=500, detail=GENERATE_FAILED_MESSAGE)
+    if entry is not None:
+        entry["result"] = copy.deepcopy(result)
+        entry["done"].set()
+    return result
+
+
+def _release_request(entry: Optional[Dict[str, Any]]) -> None:
+    """A failed Generate isn't cached: a retry with the same id runs again."""
+    if entry is None:
+        return
+    with _request_lock:
+        for key, value in list(_recent_requests.items()):
+            if value is entry:
+                _recent_requests.pop(key, None)
+    entry["done"].set()
 
 
 def _generate_tests(request: Request, response: Response, payload: GenerateRequest) -> Dict[str, Any]:
@@ -151,6 +208,7 @@ def _generate_tests(request: Request, response: Response, payload: GenerateReque
     sample_response = payload.sample_response
     stability = None
     auth_check = None
+    sample_etag = None
 
     if payload.auto_fetch:
         # Coerce header values to strings for safe HTTP transmission
@@ -176,6 +234,8 @@ def _generate_tests(request: Request, response: Response, payload: GenerateReque
         auth_check = classify_auth(headers, result_fetch["status"])
         if 200 <= result_fetch["status"] < 300:
             sample_response = result_fetch["body"]
+            # The real ETag: a 304 test is judged only when it sends this.
+            sample_etag = result_fetch.get("etag")
         else:
             # An error body is not the endpoint's real response.
             sample_response = None
@@ -237,6 +297,8 @@ def _generate_tests(request: Request, response: Response, payload: GenerateReque
     # expose the fetched response so exporters can build schema-driven assertions
     if sample_response is not None:
         result["sample_response"] = sample_response
+    if sample_etag:
+        result["sample_etag"] = sample_etag
 
     if auth_check is not None:
         result["auth_check"] = auth_check

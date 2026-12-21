@@ -508,6 +508,16 @@ _COUNT_OPS = {
     "at most": "<=", "no more than": "<=", "a maximum of": "<=",
     "exactly": "==", "more than": ">", "fewer than": "<", "less than": "<",
 }
+_LENGTH_SYMBOL_RE = re.compile(
+    r"(?<!-)\blength(?:\s+of\s+(?:the\s+)?(?:response|array|list|body|result))?\s*"
+    r"(?:(?:must|should|shall|will)\s+)?(?:be\s+|is\s+|equals?\s+)?"
+    r"(?P<op>>=|<=|==|=|>|<|≥|≤)?\s*(?P<n>\d+)(?![\w.%])",
+    re.IGNORECASE,
+)
+_LENGTH_SYMBOL_PHRASES = {
+    ">=": "at least", "≥": "at least", "<=": "at most", "≤": "at most", ">": "more than",
+    "<": "fewer than", "==": "exactly", "=": "exactly",
+}
 # "must not have", "doesn't contain": the verb is dropped before the
 # negation is looked for.
 _COUNT_VERB_TAIL_RE = re.compile(
@@ -532,12 +542,18 @@ def count_rule(rule: str) -> Optional[Dict[str, Any]]:
     """
     text = str(rule)
     match = _COUNT_RE.search(text)
-    if not match:
-        return None
-    phrase = " ".join(match.group("op").lower().split())
+    if match:
+        phrase = " ".join(match.group("op").lower().split())
+        unit = match.group("unit")
+    else:
+        # "array length > 0", "response array length 100".
+        match = _LENGTH_SYMBOL_RE.search(text)
+        if not match:
+            return None
+        phrase = _LENGTH_SYMBOL_PHRASES.get(" ".join((match.group("op") or "==").lower().split()))
+        unit = None
     left = text[: match.start()]
-    unit = match.group("unit")
-    if unit is None:
+    if unit is None and match.re is _COUNT_RE:
         if not _LENGTH_WORD_RE.search(left):
             return None
         left = _LENGTH_WORD_RE.sub(" ", left)
@@ -897,6 +913,7 @@ _REASON_PHRASES = (
 _REASON_RE = re.compile(
     r"\b(?P<codes>[1-5]\d{2})\s+(?:" + "|".join(re.escape(p) for p in _REASON_PHRASES) + r")\b"
 )
+_BARE_CLASS_RE = re.compile(r"\b([1-5]xx)\b", re.IGNORECASE)
 _CODE_TOKEN_IN_LIST_RE = re.compile(r"\b([1-5](?:\d{2}|xx))\b", re.IGNORECASE)
 
 # Words that mean the rule covers more than one situation at once.
@@ -952,6 +969,12 @@ def status_code_rule(rule: str) -> Optional[Dict[str, Any]]:
     for code in _status_codes(text, _REASON_RE):
         if code not in codes:
             codes.append(code)
+    if codes:
+        # "and 4xx/5xx for invalid inputs": a class is a status on its own.
+        for token in _BARE_CLASS_RE.findall(text):
+            code = _code_value(token)
+            if code not in codes:
+                codes.append(code)
     if not codes:
         return None
     multi_case = len(codes) > 1 and bool(";" in text or _CONDITION_RE.search(text))
@@ -1237,6 +1260,9 @@ def _field_tokens(part: str) -> List[str]:
     contains = contains_rule(part)
     if contains:
         return [contains[0]]
+    keys = keys_rule(part)
+    if keys:
+        return [keys["field"]] if keys["field"] else []
     equality = _equality_span(part)
     names = []
     for match in _QUOTED_RE.finditer(part):
@@ -1320,6 +1346,409 @@ def format_rule(rule: str, type_words) -> Optional[Dict[str, Any]]:
     named = _FORMAT_NAME_RE.search(text) or _VALID_NAME_RE.search(text)
     name = " ".join(named.group("name").split()) if named else "expected"
     return {"name": name, "pattern": None}
+
+
+# --- normalizing ----------------------------------------------------------------
+
+# U+2010..U+2015 hyphens and dashes and U+2212 minus read as "-"; non-breaking
+# spaces as a space. "non‑empty" (U+2011) is "non-empty".
+_DASHES_RE = re.compile("[‐‑‒–—―−]")
+_NBSP_RE = re.compile("[   ]")
+# "each item's 'userId'": the possessive is dropped so "'s '" isn't read as a
+# quoted token.
+_POSSESSIVE_RE = re.compile(r"(?<=\w)['’]s\b")
+
+
+def normalize_rule(rule: Any) -> str:
+    text = _DASHES_RE.sub("-", str(rule))
+    text = _NBSP_RE.sub(" ", text)
+    return _POSSESSIVE_RE.sub("", text)
+
+
+# --- rules that describe another scenario --------------------------------------
+
+# "schema validation fails due to missing 'email'", "simulate a mock server":
+# the rule describes a failure or a made-up server, not the reply this run got.
+_FAILURE_SCENARIO_RE = re.compile(
+    r"\b(?:missing|fails?|failure|failed|due\s+to|error\s+reported|simulat\w*|mock\w*)\b",
+    re.IGNORECASE,
+)
+FAILURE_SCENARIO_REASON = (
+    "This rule describes a failure or a made-up server, not the reply this run got, "
+    "so it wasn't checked."
+)
+
+
+_MOCK_SCENARIO_RE = re.compile(r"\b(?:simulat\w*|mock\w*)\b", re.IGNORECASE)
+
+
+def failure_scenario_reason(rule: str, assertion_card: bool = True) -> Optional[str]:
+    """On an assertion card (the plain request) any failure wording counts. A
+    test card sends its own scenario ("Requests with a missing token must
+    return 401"), so there only a simulated or mocked server counts."""
+    text = _blank_spans(str(rule), [(m.start(), m.end()) for m in _QUOTED_RE.finditer(str(rule))])
+    pattern = _FAILURE_SCENARIO_RE if assertion_card else _MOCK_SCENARIO_RE
+    return FAILURE_SCENARIO_REASON if pattern.search(text) else None
+
+
+# "for invalid inputs", "malformed requests", "wrong user IDs": a request the
+# plain run (an assertion card) never sent.
+_BAD_INPUT_RE = re.compile(
+    r"\b(?:invalid|bad|malformed|wrong)\s+(?:[A-Za-z_]\w*\s+)?(?:inputs?|requests?|ids?)\b",
+    re.IGNORECASE,
+)
+BAD_INPUT_ON_CARD_REASON = (
+    "This rule is about a request the normal run didn't send. "
+    "Run a test that sends that request to check it."
+)
+
+
+def bad_input_reason(rule: str) -> Optional[str]:
+    return BAD_INPUT_ON_CARD_REASON if _BAD_INPUT_RE.search(str(rule)) else None
+
+
+# --- "response.schema", "response.structure" ---------------------------------
+
+SCHEMA_WORDS = {"schema", "structure", "format", "shape"}
+SCHEMA_REASON = "This rule compares with a schema, and no schema was given, so it wasn't checked."
+
+
+# --- "contains only these keys" / "contains the keys a, b, c" -------------------
+
+_KEY_NOUN = r"(?:keys?|fields?|properties|property|attributes?)"
+_KEYS_EXACT_RE = re.compile(
+    r"\b(?:contains?|has|have|includes?|returns?)\s+(?:only|exactly)\s+(?:the\s+)?"
+    r"(?:(?:following|top[- ]level)\s+)*(?:" + _KEY_NOUN + r"\s*)?:?\s*(?P<names>.+)$"
+    r"|\bno\s+other\s+" + _KEY_NOUN + r"\s+(?:than|except|besides|but)\s+(?P<names2>.+)$",
+    re.IGNORECASE,
+)
+_KEYS_SUBSET_RE = re.compile(
+    r"\b(?:contains?|has|have|includes?|returns?)\s+(?:all\s+)?(?:of\s+)?(?:the\s+)?"
+    r"(?:(?:following|required|top[- ]level)\s+)*(?:keys|fields|properties|attributes)\s*:?\s*(?P<names>.+)$",
+    re.IGNORECASE,
+)
+_KEY_NAME_SPLIT_RE = re.compile(r"\s*(?:,|;|\band\b|&)\s*", re.IGNORECASE)
+
+
+def _key_names(text: str) -> Optional[List[str]]:
+    names = []
+    for piece in _KEY_NAME_SPLIT_RE.split(text.strip().rstrip(".")):
+        piece = piece.strip().strip("'\"`").strip()
+        if not piece:
+            continue
+        if not _IDENTIFIER_RE.match(piece) or "." in piece:
+            return None
+        names.append(piece)
+    return names or None
+
+
+def keys_rule(rule: str) -> Optional[Dict[str, Any]]:
+    """{"field", "names", "exact"} for "<field> contains only a and b" (exact)
+    or "contains (all) the keys a, b, c" (all must exist). Field None means
+    the top-level object."""
+    text = str(rule)
+    match = _KEYS_EXACT_RE.search(text)
+    exact = True
+    if not match:
+        match = _KEYS_SUBSET_RE.search(text)
+        exact = False
+    if not match:
+        return None
+    # "should not include field 'secret'" is an absence rule.
+    if _NEGATED_TAIL_RE.search(text[: match.start()].rstrip()):
+        return None
+    names = _key_names(match.group("names") or match.groupdict().get("names2") or "")
+    if not names:
+        return None
+    left = text[: match.start()]
+    field, _value = rule_field_and_value(left)
+    if field is None:
+        bare = _COUNT_BARE_FIELD_RE.match(left)
+        if bare and bare.group("name").lower() not in (_FILLER_NAMES | _QUANTIFIERS | {"the"}) \
+                and not _is_not_a_field(bare.group("name")):
+            field = bare.group("name")
+    if field is not None and unwrap_field_path(field) is None and field.lower() in _WRAPPER_PREFIXES:
+        field = None
+    if field is None and left.strip() and not _TOP_LEVEL_SUBJECT_RE.match(left):
+        return None
+    return {"field": field, "names": names, "exact": exact}
+
+
+# --- "response is a JSON array" ---------------------------------------------------
+
+_JSON_SHAPE_RE = re.compile(
+    r"^\s*(?:the\s+)?(?:(?:response(?:\s+body)?|body|it|result)\s+)?"
+    r"(?:is|must\s+be|should\s+be|shall\s+be|will\s+be|returns?|must\s+return)\s+"
+    r"(?:a\s+|an\s+)?(?:valid\s+)?(?:json\s+)?(?P<kind>array|list|object)\b\s*\.?\s*$",
+    re.IGNORECASE,
+)
+
+
+def json_shape_rule(rule: str) -> Optional[str]:
+    """"array" or "object" for "Response is a JSON array", or None."""
+    match = _JSON_SHAPE_RE.match(str(rule))
+    if not match:
+        return None
+    return "object" if match.group("kind").lower() == "object" else "array"
+
+
+# --- Content-Type ---------------------------------------------------------------
+
+_MEDIA = r"(?P<v>[\w.+-]+/[\w.+-]+(?:\s*;\s*[\w-]+\s*=\s*[\w.-]+)?)"
+_CONTENT_TYPE_RE = re.compile(
+    r"\bcontent[- ]type['\"]?(?:\s+header)?\s+(?:(?:must|should|shall|will)\s+)?"
+    r"(?:be|is|equals?|equal\s+to|matches?|starts?\s+with)\s+(?:to\s+)?['\"]?" + _MEDIA
+    + r"|['\"]content[- ]type\s*:\s*" + _MEDIA.replace("?P<v>", "?P<v2>") + r"\s*['\"]",
+    re.IGNORECASE,
+)
+
+
+def content_type_rule(rule: str) -> Optional[str]:
+    """The media type a Content-Type rule expects ("application/json", or with
+    its charset when the rule names one), or None."""
+    match = _CONTENT_TYPE_RE.search(str(rule))
+    if not match:
+        return None
+    return " ".join((match.group("v") or match.group("v2")).split())
+
+
+def _media_parts(value: str) -> Tuple[str, str]:
+    media, _, params = str(value).partition(";")
+    return media.strip().lower(), re.sub(r"\s+", "", params).lower()
+
+
+def content_type_matches(actual: Any, expected: str) -> bool:
+    """Case is ignored; without a charset in the rule only the media type counts."""
+    want_media, want_params = _media_parts(expected)
+    got_media, got_params = _media_parts(actual)
+    if want_media != got_media:
+        return False
+    return not want_params or want_params == got_params
+
+
+# --- "each item contains integer id" --------------------------------------------
+
+_EACH_FIELD_RE = re.compile(
+    r"\s+(?:has|have|contains?|includes?|with)\s+(?:an?\s+)?(?:the\s+)?"
+    r"(?:(?:string|integer|number|boolean|array|object|numeric)\s+)?"
+    r"(?:(?:field|key|property)\s+)?['\"]?(?P<name>[A-Za-z_]\w*)['\"]?",
+    re.IGNORECASE,
+)
+
+
+def each_item_field(rule: str) -> Optional[str]:
+    """The field an "each item has <type> <name>" rule names, or None."""
+    text = str(rule)
+    match = _EACH_RE.search(text)
+    if not match:
+        return None
+    named = _EACH_FIELD_RE.match(text, match.end())
+    if not named:
+        return None
+    name = named.group("name")
+    if name.lower() in (_FILLER_NAMES | _QUANTIFIERS | {"type", "field", "key", "property"}):
+        return None
+    return name
+
+
+# --- control characters -----------------------------------------------------------
+
+_CONTROL_RULE_RE = re.compile(
+    r"\b(?:without|no|free\s+of|not\s+contain|never\s+contain)\s+(?:any\s+)?control[- ]char(?:acter)?s?\b",
+    re.IGNORECASE,
+)
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def rule_forbids_control_chars(rule: str) -> bool:
+    return bool(_CONTROL_RULE_RE.search(str(rule)))
+
+
+def has_control_char(value: str) -> bool:
+    return bool(_CONTROL_CHAR_RE.search(value))
+
+
+# --- the whole rule must be understood ------------------------------------------
+
+# Words that never change what a rule checks.
+_STOP_WORDS = {
+    "a", "an", "the", "must", "should", "shall", "will", "be", "is", "are", "has", "have",
+    "with", "of", "in", "for", "to", "and", "that", "it", "its", "this", "response", "body",
+    "field", "value", "returned", "return", "returns", "contain", "contains", "include",
+    "includes", "present", "valid", "correct", "correctly", "http", "status", "code", "ok",
+    "successful", "success", "get", "post", "put", "patch", "delete", "request", "requests",
+    # harmless helpers
+    "responses", "fields", "values", "json", "api", "endpoint", "nested", "also", "always",
+    "property", "attribute", "key", "named", "called", "given", "does", "do", "exist",
+    "exists", "defined", "there", "reply", "payload", "data", "can", "may", "returning",
+    "contained", "included", "properly", "expected", "proper", "server", "on", "as",
+    "under", "normal", "conditions", "circumstances", "usual",
+}
+_KIND_WORDS = {
+    "status": {"respond", "responds", "responded", "codes", "either", "or", "one", "exactly",
+               "only", "not", "never", "no", "errors", "error", "replies", "ever", "shouldn't",
+               "mustn't", "won't", "doesn't", "don't", "cannot", "can't"},
+    "type": {"string", "strings", "number", "numbers", "integer", "integers", "boolean",
+             "booleans", "array", "arrays", "object", "objects", "type", "typed", "non-null",
+             "positive", "non-negative", "nonnegative"},
+    "format": {"format", "formatted", "use", "uses", "match", "matches", "matching", "pattern", "regex",
+               "regexp", "standard", "email", "e-mail", "address", "uuid", "guid", "url",
+               "uri", "iso", "iso-8601", "date", "datetime", "timestamp", "follow", "follows"},
+    "contains": {"substring", "string", "text", "word", "phrase", "item", "entry", "element"},
+    "body_text": {"word", "text", "string", "phrase", "substring", "not", "never", "doesn",
+                  "doesn't", "cannot", "don't"},
+    "absence": _ABSENCE_FILLER | {"not", "never", "no", "without", "absent", "expose",
+                                  "exposed", "exposes", "leak", "leaks", "leaked", "reveal",
+                                  "reveals", "send", "sent", "shown", "appear", "appears",
+                                  "omit", "omits", "omitted", "exclude", "excludes", "excluded",
+                                  "excluding", "doesn't", "don't", "mustn't", "shouldn't",
+                                  "cannot", "can't", "won't", "ever", "returned"},
+    "non_empty": {"non-empty", "nonempty", "non-blank", "empty", "blank", "not", "cannot",
+                  "can't", "mustn't", "shouldn't"},
+    "equality": {"equals", "equal", "match", "matches", "same", "set", "==", "exactly"},
+    "count": {"at", "least", "most", "exactly", "more", "than", "fewer", "less", "no",
+              "minimum", "maximum", "items", "item", "entry", "entries", "element",
+              "elements", "record", "records", "character", "characters", "char", "chars",
+              "length", "array", "list", "not", "size", "long"},
+    "number": {"at", "least", "most", "no", "less", "fewer", "more", "than", "greater",
+               "higher", "lower", "above", "below", "between", "minimum", "maximum", "or",
+               "equal", "positive", "negative", "non-negative", "nonnegative", "integer",
+               "number", "not"},
+    "each": {"each", "every", "all", "item", "items", "object", "objects", "entry",
+             "entries", "element", "elements", "record", "records", "list", "array"},
+    "header": {"header", "headers"},
+    "request_ref": {"path", "query", "supplied", "provided", "passed", "sent", "used",
+                    "specified", "url", "route", "id", "numeric", "number", "same",
+                    "match", "matches", "equal", "equals", "string"},
+    "keys": {"only", "exactly", "keys", "fields", "properties", "all", "top-level",
+             "following", "required", "no", "other", "than", "except", "besides", "but",
+             "attributes"},
+    "json_shape": {"array", "list", "object", "result"},
+    "content_type": {"content-type", "header", "charset", "media"},
+    "control": {"control", "character", "characters", "chars", "without", "no", "free",
+                "utf-8", "utf8", "unicode", "string", "not", "never"},
+}
+_ANY_CODE_RE = re.compile(r"\b[1-5](?:\d{2}|xx)\b", re.IGNORECASE)
+# The case a status rule is about: "... for an existing user", "... when the
+# user does not exist".
+_CASE_CLAUSE_RE = re.compile(r"\b(?:for|when|if)\b[^;]*$", re.IGNORECASE)
+# "Requests with a missing token must return 401": the subject is the request.
+_CASE_SUBJECT_RE = re.compile(
+    r"^\s*(?:a\s+|the\s+)?(?:requests?|calls?)\s+(?:with|without|that|using|for|from|to)\b"
+    r".*?(?=\b(?:must|should|shall|will|returns?|gets?)\b)",
+    re.IGNORECASE,
+)
+_MANY_REQUESTS_RE = re.compile(
+    r"\b(?:any|every|all|each|range|within|between|several|multiple|subsequent|retry|retries)\b",
+    re.IGNORECASE,
+)
+_DATE_PATTERN_WORD_RE = re.compile(r"^[ymdhsz]+(?:[-:t][ymdhsz]+)*$", re.IGNORECASE)
+_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:['\-][A-Za-z0-9_]+)*")
+_PATH_LIKE_RE = re.compile(r"(?<![\w])/[^\s]*")
+_LEFTOVER_LIMIT = 60
+
+
+def rule_kinds(rule: str) -> set:
+    """The rule handlers that read this rule; their words count as used."""
+    text = str(rule)
+    kinds = set()
+    if status_code_rule(text) or negated_status_codes(text):
+        kinds.add("status")
+    if contains_rule(text):
+        kinds.add("contains")
+    if body_text_rule(text):
+        kinds.add("body_text")
+    if rule_implies_absence(text):
+        kinds.add("absence")
+    if rule_requires_non_empty(text):
+        kinds.add("non_empty")
+    if rule_implies_equality(text):
+        kinds.add("equality")
+    if count_rule(text):
+        kinds.add("count")
+    if number_rule(text):
+        kinds.add("number")
+    if rule_applies_to_each_item(text):
+        kinds.add("each")
+    if re.search(r"\bheaders?\b", text, re.IGNORECASE):
+        kinds.add("header")
+    if request_value_reference(text):
+        kinds.add("request_ref")
+    if keys_rule(text):
+        kinds.add("keys")
+    if json_shape_rule(text):
+        kinds.add("json_shape")
+    if content_type_rule(text):
+        kinds.add("content_type")
+    if rule_forbids_control_chars(text):
+        kinds.add("control")
+    if format_rule(text, ("string", "number", "integer", "boolean", "array", "object")):
+        kinds.add("format")
+    low = text.lower()
+    if any(re.search(rf"\b{w}s?\b", low) for w in ("string", "number", "integer", "boolean",
+                                                   "array", "object")):
+        kinds.add("type")
+    return kinds
+
+
+def leftover_text(rule: str, names: List[str]) -> Optional[str]:
+    """The words of ``rule`` no handler used, as written (first to last), or
+    None when every meaningful word was used. ``names`` are the field names
+    and values the check used."""
+    text = str(rule)
+    blanks = [(m.start(), m.end()) for m in _QUOTED_RE.finditer(text)]
+    blanks += [(m.start(), m.end()) for m in _URL_RE.finditer(text)]
+    blanks += [(m.start(), m.end()) for m in _PATH_LIKE_RE.finditer(text)]
+    blanks += [(m.start(), m.end()) for m in _REASON_RE.finditer(text)]
+    blanks += [(m.start(), m.end()) for m in _ANY_CODE_RE.finditer(text)]
+    kinds = rule_kinds(text)
+    if "status" in kinds:
+        # "must return 404 when the user does not exist", "for an existing
+        # user": the clause describes the request that was sent. A clause
+        # about many requests ("for any ID within 1-10") is not covered.
+        for pattern in (_CASE_CLAUSE_RE, _CASE_SUBJECT_RE):
+            clause = pattern.search(text)
+            if clause and not _MANY_REQUESTS_RE.search(clause.group(0)):
+                blanks.append((clause.start(), clause.end()))
+    scan = _blank_spans(text, blanks)
+    allowed = set(_STOP_WORDS)
+    for kind in kinds:
+        allowed |= _KIND_WORDS[kind]
+    used = set()
+    for name in names:
+        if name is None:
+            continue
+        for piece in re.split(r"[.\s/;:=,]+", normalize_bracket_paths(str(name))):
+            if piece:
+                used.add(piece.lower())
+    # Dotted paths written in the rule name the checked field.
+    for match in _DOTTED_PATH_RE.finditer(normalize_bracket_paths(scan)):
+        if match.group(0).lower().split(".")[-1] in used or \
+                match.group(0).lower() in {n.lower() for n in names if n}:
+            for piece in match.group(0).split("."):
+                used.add(piece.lower())
+    spans = []
+    for match in _WORD_RE.finditer(scan):
+        word = match.group(0).lower()
+        if word in allowed or word in used:
+            continue
+        if "format" in kinds and _DATE_PATTERN_WORD_RE.match(word):
+            continue
+        spans.append((match.start(), match.end()))
+    if not spans:
+        return None
+    start = spans[0][0]
+    while start > 0 and text[start - 1] == ".":
+        start -= 1
+    shown = " ".join(text[start: spans[-1][1]].split())
+    if len(shown) > _LEFTOVER_LIMIT:
+        shown = shown[:_LEFTOVER_LIMIT].rsplit(" ", 1)[0].rstrip(" ,.;:") + "…"
+    return shown
+
+
+def partly_checked_reason(detail: str, leftover: str) -> str:
+    checked = str(detail).rstrip(" .")
+    return f'Checked: {checked}. Not checked: "{leftover}". So this rule needs a manual look.'
 
 
 # --- whole test cards ---------------------------------------------------------
