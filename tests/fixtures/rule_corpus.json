@@ -2229,5 +2229,650 @@
     "expected": "pass",
     "is_assertion_card": true,
     "note": "round 5: top-level list count"
+  },
+  {
+    "rule": "'title' length must be at least 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "title": ""
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5b: length (live Wrong PASS: present)"
+  },
+  {
+    "rule": "'title' length must be at least 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "title": "Hi"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5b: string length"
+  },
+  {
+    "rule": "title length must be at most 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "title": "Too long"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5b: string length at most, bare name"
+  },
+  {
+    "rule": "The length of 'code' must be exactly 6",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "123456"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5b: length of <field>"
+  },
+  {
+    "rule": "'tags' length must be at least 2",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "tags": [
+        "a"
+      ]
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5b: list length counts items"
+  },
+  {
+    "rule": "'tags' length should be at most 3",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "tags": [
+        "a",
+        "b"
+      ]
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5b: list length counts items"
+  },
+  {
+    "rule": "'id' length must be at least 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 7
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 5b: a number has no length"
+  },
+  {
+    "rule": "'id' must be at least 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: at least (live Wrong PASS: present)"
+  },
+  {
+    "rule": "'id' must be at least 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 0
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: at least (live Wrong PASS: present)"
+  },
+  {
+    "rule": "'age' must be no less than 18",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "age": 18
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: no less than"
+  },
+  {
+    "rule": "'age' must be no less than 18",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "age": 17
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: no less than"
+  },
+  {
+    "rule": "'score' >= 10",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "score": 10
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: >="
+  },
+  {
+    "rule": "'score' >= 10",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "score": 9
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: >="
+  },
+  {
+    "rule": "'score' ≥ 10",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "score": 10
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: ≥"
+  },
+  {
+    "rule": "'score' ≥ 10",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "score": 9
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: ≥"
+  },
+  {
+    "rule": "'qty' minimum 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: minimum"
+  },
+  {
+    "rule": "'qty' minimum 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 0
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: minimum"
+  },
+  {
+    "rule": "'qty' must be at most 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 5
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: at most"
+  },
+  {
+    "rule": "'qty' must be at most 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 6
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: at most"
+  },
+  {
+    "rule": "'qty' must be no more than 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 5
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: no more than"
+  },
+  {
+    "rule": "'qty' must be no more than 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 6
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: no more than"
+  },
+  {
+    "rule": "'qty' <= 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 5
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: <="
+  },
+  {
+    "rule": "'qty' <= 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 6
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: <="
+  },
+  {
+    "rule": "'qty' ≤ 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 5
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: ≤"
+  },
+  {
+    "rule": "'qty' ≤ 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 6
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: ≤"
+  },
+  {
+    "rule": "'qty' maximum 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 5
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: maximum"
+  },
+  {
+    "rule": "'qty' maximum 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "qty": 6
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: maximum"
+  },
+  {
+    "rule": "'total' must be greater than 0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "total": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: greater than"
+  },
+  {
+    "rule": "'total' must be greater than 0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "total": 0
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: greater than"
+  },
+  {
+    "rule": "'total' must be more than 0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "total": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: more than"
+  },
+  {
+    "rule": "'total' must be more than 0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "total": 0
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: more than"
+  },
+  {
+    "rule": "'total' must be above 0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "total": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: above"
+  },
+  {
+    "rule": "'total' must be above 0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "total": 0
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: above"
+  },
+  {
+    "rule": "'total' > 0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "total": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: >"
+  },
+  {
+    "rule": "'total' > 0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "total": 0
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: >"
+  },
+  {
+    "rule": "'discount' must be less than 100",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "discount": 99
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: less than"
+  },
+  {
+    "rule": "'discount' must be less than 100",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "discount": 100
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: less than"
+  },
+  {
+    "rule": "'discount' must be fewer than 100",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "discount": 99
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: fewer than"
+  },
+  {
+    "rule": "'discount' must be fewer than 100",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "discount": 100
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: fewer than"
+  },
+  {
+    "rule": "'discount' must be below 100",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "discount": 99
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: below"
+  },
+  {
+    "rule": "'discount' must be below 100",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "discount": 100
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: below"
+  },
+  {
+    "rule": "'discount' < 100",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "discount": 99
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: <"
+  },
+  {
+    "rule": "'discount' < 100",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "discount": 100
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: <"
+  },
+  {
+    "rule": "'rating' must be between 1 and 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "rating": 5
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: between, inclusive"
+  },
+  {
+    "rule": "'rating' must be between 1 and 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "rating": 6
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: between, inclusive"
+  },
+  {
+    "rule": "'balance' must be positive",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "balance": 3
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: positive"
+  },
+  {
+    "rule": "'balance' must be positive",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "balance": 0
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: positive"
+  },
+  {
+    "rule": "'balance' must be non-negative",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "balance": 0
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: non-negative"
+  },
+  {
+    "rule": "'balance' must be non-negative",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "balance": -1
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: non-negative"
+  },
+  {
+    "rule": "'delta' must be negative",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "delta": -2
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: negative"
+  },
+  {
+    "rule": "'delta' must be negative",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "delta": 0
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: negative"
+  },
+  {
+    "rule": "'rating' must be between 1 and 5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "rating": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: between includes the lower bound"
+  },
+  {
+    "rule": "'price' must be at least 0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": 12.5
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 5c: float"
+  },
+  {
+    "rule": "'price' must be at least 0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": -1.5
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: float"
+  },
+  {
+    "rule": "'id' must be at least 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": true
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 5c: a bool is not a number"
+  },
+  {
+    "rule": "'id' must be at least 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "5"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 5c: a numeric string is text, not a number"
+  },
+  {
+    "rule": "'items' must contain at least 2 items",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "items": [
+        1
+      ]
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: count rule unchanged"
+  },
+  {
+    "rule": "'title' length must be at least 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "title": ""
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 5c: length rule unchanged"
   }
 ]

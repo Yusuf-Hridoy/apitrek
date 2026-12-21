@@ -496,9 +496,13 @@ def body_text_rule(rule: str) -> Optional[Tuple[str, bool]]:
 _COUNT_RE = re.compile(
     r"\b(?P<op>at\s+least|at\s+most|exactly|more\s+than|fewer\s+than|less\s+than"
     r"|no\s+more\s+than|no\s+fewer\s+than|no\s+less\s+than|a\s+minimum\s+of|a\s+maximum\s+of)"
-    r"\s+(?P<n>\d+)\s+(?P<unit>items?|entry|entries|elements?|records?|characters?|chars?)\b",
+    r"\s+(?P<n>\d+)(?:\s+(?P<unit>items?|entry|entries|elements?|records?|characters?|chars?)\b"
+    r"|(?![\w.%]))",
     re.IGNORECASE,
 )
+# "'title' length must be at least 1", "the length of 'code' must be ...":
+# a count with no unit is a length (characters for a string, items for a list).
+_LENGTH_WORD_RE = re.compile(r"\b(?:the\s+)?length(?:\s+of)?\b", re.IGNORECASE)
 _COUNT_OPS = {
     "at least": ">=", "no fewer than": ">=", "no less than": ">=", "a minimum of": ">=",
     "at most": "<=", "no more than": "<=", "a maximum of": "<=",
@@ -523,7 +527,7 @@ def count_rule(rule: str) -> Optional[Dict[str, Any]]:
     """{"op", "n", "phrase", "chars", "field", "negated"} for a count rule.
 
     The field is named before the count ("'items' must have at least 2
-    elements"); "the response must have at least 1 item" (field None) counts
+    elements", "'title' length must be at least 1"); "the response must have at least 1 item" (field None) counts
     the top-level list. A count with no field Apitrek can name is None.
     """
     text = str(rule)
@@ -532,6 +536,11 @@ def count_rule(rule: str) -> Optional[Dict[str, Any]]:
         return None
     phrase = " ".join(match.group("op").lower().split())
     left = text[: match.start()]
+    unit = match.group("unit")
+    if unit is None:
+        if not _LENGTH_WORD_RE.search(left):
+            return None
+        left = _LENGTH_WORD_RE.sub(" ", left)
     field, _value = rule_field_and_value(left)
     if field is None:
         # "items must have at least 2 elements": a bare name leads the rule.
@@ -549,7 +558,8 @@ def count_rule(rule: str) -> Optional[Dict[str, Any]]:
         "op": _COUNT_OPS[phrase],
         "n": int(match.group("n")),
         "phrase": phrase,
-        "chars": match.group("unit").lower().startswith("char"),
+        # None: a length, counted by the value's type.
+        "chars": None if unit is None else unit.lower().startswith("char"),
         "field": field,
         "negated": bool(_NEGATED_TAIL_RE.search(_COUNT_VERB_TAIL_RE.sub("", left))),
     }
@@ -559,6 +569,114 @@ def count_matches(count: int, rule: Dict[str, Any]) -> bool:
     n, op = rule["n"], rule["op"]
     ok = {">=": count >= n, "<=": count <= n, "==": count == n,
           ">": count > n, "<": count < n}[op]
+    return not ok if rule["negated"] else ok
+
+
+# --- number limits: "at least 1", "greater than 0", "between 1 and 5" -----------
+
+_NUMBER = r"-?\d+(?:\.\d+)?"
+# A number followed by a unit ("500 ms", "100 requests") is not a value limit.
+_NOT_A_UNIT = (
+    r"(?!\s*(?:ms|milliseconds?|seconds?|secs?|s\b|minutes?|mins?|hours?|%|kb|mb|gb|bytes?"
+    r"|requests?|calls?|times|items?|entry|entries|elements?|records?|characters?|chars?)\b)"
+    r"(?![\w.%])"
+)
+_NUMBER_LIMIT_RE = re.compile(
+    r"(?P<op>greater\s+than\s+or\s+equal\s+to|less\s+than\s+or\s+equal\s+to"
+    r"|\bat\s+least|\bno\s+less\s+than|\bno\s+fewer\s+than|\bat\s+most|\bno\s+more\s+than"
+    r"|\b(?:a\s+)?minimum(?:\s+value)?(?:\s+(?:of|is))?|\b(?:a\s+)?maximum(?:\s+value)?(?:\s+(?:of|is))?"
+    r"|\bgreater\s+than|\bmore\s+than|\bhigher\s+than|\babove|\bless\s+than|\bfewer\s+than"
+    r"|\blower\s+than|\bbelow|>=|<=|≥|≤|>|<)"
+    r"\s*(?P<n>" + _NUMBER + r")" + _NOT_A_UNIT,
+    re.IGNORECASE,
+)
+_BETWEEN_RE = re.compile(
+    r"\bbetween\s+(?P<a>" + _NUMBER + r")\s+and\s+(?P<b>" + _NUMBER + r")" + _NOT_A_UNIT,
+    re.IGNORECASE,
+)
+# "must be positive", "is a non-negative number". "positive integer" and
+# "non-negative integer" keep their integer check in the runner.
+_SIGN_RE = re.compile(
+    r"\b(?:be|is|are)\s+(?:an?\s+)?(?P<sign>non-?negative|positive|negative)\b"
+    r"(?P<integer>\s+integers?\b)?",
+    re.IGNORECASE,
+)
+_NUMBER_OP_WORDS = {
+    ">=": "at least", "<=": "at most", ">": "greater than", "<": "less than",
+}
+_BARE_SYMBOL_FIELD_RE = re.compile(r"^\s*(?:the\s+)?(?P<name>[A-Za-z_][\w.]*)\s*$")
+
+
+def _number_op(op: str) -> str:
+    op = " ".join(op.lower().split())
+    if op in (">=", "≥") or op.startswith(("at least", "no less", "no fewer", "greater than or",
+                                            "minimum", "a minimum")):
+        return ">="
+    if op in ("<=", "≤") or op.startswith(("at most", "no more", "less than or",
+                                            "maximum", "a maximum")):
+        return "<="
+    if op == ">" or op.startswith(("greater", "more", "higher", "above")):
+        return ">"
+    return "<"
+
+
+def number_rule(rule: str) -> Optional[Dict[str, Any]]:
+    """{"field", "op", "n" (or "low"/"high" for between), "text", "negated"}
+    for a number limit on a named field, or None.
+
+    Ops: ">=", "<=", ">", "<", "between". A count or length rule ("at least
+    2 items", "length must be at least 1") is never one of these.
+    """
+    text = str(rule)
+    found = None
+    match = _BETWEEN_RE.search(text)
+    if match:
+        low, high = float(match.group("a")), float(match.group("b"))
+        found = {"op": "between", "low": min(low, high), "high": max(low, high),
+                 "text": f"between {match.group('a')} and {match.group('b')}"}
+    if found is None:
+        match = _NUMBER_LIMIT_RE.search(text)
+        if match:
+            op = _number_op(match.group("op"))
+            found = {"op": op, "n": float(match.group("n")),
+                     "text": f"{_NUMBER_OP_WORDS[op]} {match.group('n')}"}
+    if found is None:
+        match = _SIGN_RE.search(text)
+        if not match:
+            return None
+        sign = match.group("sign").lower().replace("-", "")
+        if match.group("integer") and sign != "negative":
+            return None
+        op = {"positive": ">", "nonnegative": ">=", "negative": "<"}[sign]
+        found = {"op": op, "n": 0.0, "integer": bool(match.group("integer")),
+                 "text": {"positive": "positive", "nonnegative": "non-negative",
+                          "negative": "negative"}[sign]
+                 + (" integer" if match.group("integer") else "")}
+    left = text[: match.start()]
+    if _LENGTH_WORD_RE.search(left):
+        return None
+    field, _value = rule_field_and_value(left)
+    if field is None:
+        bare = _COUNT_BARE_FIELD_RE.match(left) or _BARE_SYMBOL_FIELD_RE.match(left)
+        if bare and not _is_not_a_field(bare.group("name")) and bare.group("name").lower() not in (
+                _FILLER_NAMES | _QUANTIFIERS | {"the"}):
+            field = bare.group("name")
+    if field is None or (unwrap_field_path(field) is None and field.lower() in _WRAPPER_PREFIXES):
+        return None
+    found["field"] = field
+    found["negated"] = bool(_NEGATED_TAIL_RE.search(_COUNT_VERB_TAIL_RE.sub("", left)))
+    return found
+
+
+def number_matches(value: Any, rule: Dict[str, Any]) -> bool:
+    op = rule["op"]
+    if op == "between":
+        ok = rule["low"] <= value <= rule["high"]
+    else:
+        n = rule["n"]
+        ok = {">=": value >= n, "<=": value <= n, ">": value > n, "<": value < n}[op]
+        if rule.get("integer"):
+            ok = ok and isinstance(value, int)
     return not ok if rule["negated"] else ok
 
 

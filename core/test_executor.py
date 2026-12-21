@@ -43,6 +43,8 @@ from core.assertion_rules import (
     is_empty_value,
     is_error_code,
     negated_status_codes,
+    number_matches,
+    number_rule,
     split_rule,
     status_matches,
     request_condition,
@@ -277,8 +279,12 @@ def _check_rule_part(
     # "'url' must contain 'Bob'": the quoted value after the verb is what the
     # field must contain, never a second field.
     contains = contains_rule(rule)
+    # "'id' must be at least 1", "'price' > 0", "between 1 and 5", "positive".
+    number = number_rule(rule) if count is None else None
     if count is not None:
         target, expected_value, contains_value = count["field"], None, None
+    elif number is not None:
+        target, expected_value, contains_value = number["field"], None, None
     elif contains is not None:
         target, contains_value = contains
         expected_value = None
@@ -362,6 +368,13 @@ def _check_rule_part(
             ), False
         if count is not None:
             return _check_count(f"field '{target}'", value, count)
+        if number is not None:
+            if not found:
+                return False, (
+                    f"field '{target}' isn't in the response, so its value can't be checked."
+                ), False
+            return _check_number(f"field '{target}'", value, number,
+                                 redact or _is_sensitive_body_key(str(target).split(".")[-1]))
         if not found:
             checks_value = rule_checks_value(rule, expected_value) or contains_value is not None
             if checks_value and not rule_requires_non_empty(rule):
@@ -558,6 +571,12 @@ def _count_words(count: int, chars: bool) -> str:
 
 def _check_count(label: str, value: Any, count: Dict[str, Any]) -> Tuple[bool, str, bool]:
     """"at least / at most / exactly N items (or characters)"."""
+    if count["chars"] is None:
+        # "<field> length must be ...": characters for a string, items for a list.
+        if not isinstance(value, (str, list)):
+            kind = "null" if value is None else type(value).__name__
+            return False, f"{label} is {kind}, so its length can't be checked.", False
+        count = dict(count, chars=isinstance(value, str))
     if count["chars"]:
         if not isinstance(value, str):
             kind = "null" if value is None else type(value).__name__
@@ -571,6 +590,26 @@ def _check_count(label: str, value: Any, count: Dict[str, Any]) -> Tuple[bool, s
     if count_matches(size, count):
         return True, f"{has} ({expected})", True
     return False, f"{has}, expected {expected}", True
+
+
+def _number_text(value: Any) -> str:
+    return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+
+
+def _check_number(label: str, value: Any, number: Dict[str, Any],
+                  redact: bool = False) -> Tuple[bool, str, bool]:
+    """"at least / at most / greater than / less than / between / positive"."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        if isinstance(value, str):
+            kind = "text"
+        else:
+            kind = "null" if value is None else type(value).__name__
+        return False, f"{label} is {kind}, not a number", False
+    expected = ("not " if number["negated"] else "") + number["text"]
+    shown = "<number>" if redact else _number_text(value)
+    if number_matches(value, number):
+        return True, f"{label} is {shown} ({expected})", True
+    return False, f"{label} is {shown}, expected {expected}", True
 
 
 def _find_list(data: Any, path: str) -> Optional[Tuple[list, str]]:
