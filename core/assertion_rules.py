@@ -898,8 +898,10 @@ _CODE_LIST = (
     + _CODE + r")*)"
 )
 _STATUS_WORD = (
-    r"\b(?:return(?:s|ed|ing)?|respond(?:s|ed|ing)?\s+with|responses?\s+(?:is|of)|"
+    r"(?:\b(?:return(?:s|ed|ing)?|respond(?:s|ed|ing)?\s+with|responses?\s+(?:is|of)|"
     r"status(?:[ _-]?codes?)?|http|codes?|repl(?:y|ies)\s+(?:is|with|of))"
+    # "Expected 429 once threshold exceeded": a rule that starts with "Expect".
+    r"|^\s*expect(?:s|ed)?\b)"
 )
 _STATUS_FILLER = (
     r"(?:\s*(?:[=:]+|\b(?:is|are|be|must|should|shall|will|of|with|a|an|the|one|"
@@ -1204,6 +1206,19 @@ def _conditional_reason(lead: str, clause: str) -> str:
         f"Only applies {lead} {_trim_clause(clause)}. Apitrek can't tell if this run "
         "met that, so it wasn't checked."
     )
+
+
+# "after 100 requests", "once the limit is reached", "until …": a condition on
+# the run, read on the whole part before its left-over words are counted.
+_LATE_CONDITION_RE = re.compile(r"\b(?P<kw>once|after|until)\s+(?P<clause>[^,;]*\S)", re.IGNORECASE)
+
+
+def late_condition_reason(rule: str) -> Optional[str]:
+    """The condition message for "once/after/until …", or None."""
+    match = _LATE_CONDITION_RE.search(_blank_pattern(str(rule), _URL_RE))
+    if not match:
+        return None
+    return _conditional_reason(match.group("kw").lower(), match.group("clause"))
 
 
 def inline_condition_reason(rule: str) -> Optional[str]:

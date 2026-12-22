@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from core.assertion_rules import (
+    late_condition_reason,
     REQUEST_URL_REASON,
     _conditional_reason,
     each_type_pairs,
@@ -155,10 +156,13 @@ def _needs_load_tool(test_case: Dict[str, Any], expected_codes: List[int]) -> bo
 
 # A card about a server that misbehaves (broken JSON, an upstream failure)
 # can't be reproduced by one normal request.
+# Words that really mean "the server must break". "Server returns 404" and
+# "mock data" are ordinary titles.
 _MISBEHAVE_WORDS_RE = re.compile(
-    r"\bmalformed\s+(?:json\s+)?response|\binvalid\s+json\s+response|\bserver\s+returns\b|"
-    r"\bserver\s+error\s+simulation|\bsimulat|\bmock|\bupstream\s+failure|\bdependency\s+down|"
-    r"\bpartial\s+response|\btruncated\s+response|\bcorrupted\s+response",
+    r"\b(?:malformed|invalid|corrupted|truncated|partial)\s+(?:json\s+)?response|"
+    r"\bupstream\s+failure|\bdependency\s+down|\bserver\s+error\s+simulation|"
+    r"\bmock(?:ed)?\s+server|\bmocked\s+response|"
+    r"\bsimulat(?:e|es|ed|ing)\b(?:\W+\w+){0,3}?\W+(?:server|outage|failure|5\d\d|error)\b",
     re.IGNORECASE,
 )
 MISBEHAVING_SERVER_REASON = (
@@ -172,18 +176,25 @@ OWN_LOGIN_REASON = (
 
 
 def _needs_misbehaving_server(test_case: Dict[str, Any], expected_codes: List[int]) -> bool:
-    """True for a card about broken JSON, a mock or an upstream failure, or
-    one that expects only 5xx codes."""
+    """True for a card about broken JSON, a mocked server or an upstream
+    failure: Needs review before the reply is read."""
     if test_case.get("rule"):
         return False
     text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
-    if _MISBEHAVE_WORDS_RE.search(text):
-        return True
+    return bool(_MISBEHAVE_WORDS_RE.search(text))
+
+
+def expects_only_5xx(test_case: Dict[str, Any], expected_codes: Optional[List[int]] = None) -> bool:
+    """True for a card that expects only 5xx codes and has no trigger word
+    (those are judged before the reply). It is sent and judged on the reply:
+    a 5xx reply is judged as usual, any other reply is Needs review — a
+    healthy server not crashing is not a bug."""
+    if expected_codes is None:
+        expected_codes = _normalize_expected_status(_get_expected_status(test_case)) or []
     codes = [c for c in (expected_codes or []) if isinstance(c, int)]
-    if codes and all(500 <= c < 600 for c in codes):
-        # A load card expecting 503 keeps the load-tool message.
-        return not _needs_load_tool(test_case, expected_codes)
-    return False
+    if not codes or not all(500 <= c < 600 for c in codes):
+        return False
+    return _scenario_reason(test_case, codes) is None
 
 
 def _scenario_reason(test_case: Dict[str, Any], expected_codes: List[int]) -> Optional[str]:
@@ -430,6 +441,11 @@ def _check_whole_part(
         return ok, detail, verifiable
     # Only the words of the check that ran count as used: a status check
     # never uses the words of a field check it didn't run.
+    # "Must return 429 after 100 requests": the whole condition, before the
+    # left-over words are counted ("100 requests" was used by the status).
+    late = late_condition_reason(rule)
+    if late is not None:
+        return False, late, False
     checked = "status" if detail.startswith(("Expected HTTP", "Expected anything but HTTP")) \
         else "field"
     leftover = leftover_text(rule, names, checked)
@@ -1341,6 +1357,11 @@ def execute_test_case(
                 "passed": actual_status in expected_codes,
                 "detail": f"Expected HTTP {joined}, got {actual_status}",
             })
+
+        if unjudged_reason is None and not 500 <= actual_status < 600 \
+                and expects_only_5xx(test_case, expected_codes):
+            # Only a 5xx reply can show this; a healthy reply is no failure.
+            unjudged_reason = MISBEHAVING_SERVER_REASON
 
         if unjudged_reason:
             # One request can't show a burst or a timeout, and a test that

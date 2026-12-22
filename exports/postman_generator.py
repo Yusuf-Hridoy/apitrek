@@ -12,7 +12,7 @@ from core.assertion_rules import (
     borrowed_value_reason,
     case_has_nothing_to_check,
 )
-from core.test_executor import card_skip_reason
+from core.test_executor import MISBEHAVING_SERVER_REASON, card_skip_reason, expects_only_5xx
 from exports.rule_translator import plan_rule, postman_lines
 
 
@@ -156,6 +156,17 @@ def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method
         ]
     else:
         script_lines = _build_test_script(expected, endpoint, stability)
+        if expects_only_5xx(case):
+            # As in the app: only a 5xx reply can show this; a healthy reply
+            # is a skip, never a failure.
+            skip_title = json.dumps(f"[NOT CHECKED] {title} — {MISBEHAVING_SERVER_REASON}")
+            script_lines = (
+                ["if (pm.response.code < 500) {",
+                 f"    pm.test.skip({skip_title}, function () {{}});",
+                 "} else {"]
+                + ["    " + line if line else line for line in script_lines]
+                + ["}"]
+            )
 
     item: Dict[str, Any] = {
         "name": f"{case_id} - {title}" if case_id else title,

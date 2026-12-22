@@ -4571,5 +4571,207 @@
     "expected": "not_verifiable",
     "is_assertion_card": true,
     "note": "round 6: #7 a condition left over"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-11",
+      "category": "negative",
+      "title": "Server returns 404 for an unknown user",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {},
+    "body": {
+      "error": "x"
+    },
+    "expected": "pass",
+    "note": "round 6.1 fix 1: 'server returns' is an ordinary title"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-12",
+      "category": "negative",
+      "title": "Server returns 400 for a non-numeric id",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {
+      "error": "x"
+    },
+    "expected": "pass",
+    "note": "round 6.1 fix 1: 'server returns' is an ordinary title"
+  },
+  {
+    "case": {
+      "id": "TC-POS-13",
+      "category": "positive",
+      "title": "Mock data: user with id 5",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 5
+    },
+    "expected": "pass",
+    "note": "round 6.1 fix 1: 'mock data' is sample data"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-14",
+      "category": "negative",
+      "title": "Internal error",
+      "expected": {
+        "status_code": 500
+      }
+    },
+    "status": 500,
+    "headers": {},
+    "body": {
+      "error": "x"
+    },
+    "expected": "pass",
+    "note": "round 6.1 fix 1: only-5xx card: the server really replied 500"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-15",
+      "category": "negative",
+      "title": "Internal error",
+      "expected": {
+        "status_code": 500
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 5
+    },
+    "expected": "not_verifiable",
+    "note": "round 6.1 fix 1: only-5xx card on a healthy reply"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-16",
+      "category": "edge",
+      "title": "Malformed JSON response handling",
+      "expected": {
+        "status_code": 500
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 5
+    },
+    "expected": "not_verifiable",
+    "note": "round 6.1 fix 1: trigger word keeps Needs review"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-17",
+      "category": "edge",
+      "title": "Upstream failure returns 502",
+      "expected": {
+        "status_code": 502
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 5
+    },
+    "expected": "not_verifiable",
+    "note": "round 6.1 fix 1: trigger word keeps Needs review"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-18",
+      "category": "negative",
+      "title": "Server returns 404 for an unknown user",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 5
+    },
+    "expected": "fail",
+    "note": "round 6.1 fix 1: a normal wrong-status fail"
+  },
+  {
+    "rule": "Expected 429 once threshold exceeded",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 6.1 fix 2: 2a: 'Expected <code>' on an assertion card"
+  },
+  {
+    "rule": "Expect 401 when the token is missing",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 6.1 fix 2: 2a: 'Expect <code>' on an assertion card"
+  },
+  {
+    "rule": "Expected 200",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 6.1 fix 2: 2a: 'Expected 200' on a 200 reply is a normal pass"
+  },
+  {
+    "rule": "Must return 429 after 100 requests",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": false,
+    "note": "round 6.1 fix 2: 2b: 'after' is a condition"
+  },
+  {
+    "rule": "Must return 429 once the limit is reached",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": false,
+    "note": "round 6.1 fix 2: 2b: 'once' is a condition"
+  },
+  {
+    "rule": "Must return 200 after login",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": false,
+    "note": "round 6.1 fix 2: 2b: a condition that wasn't checked is never a pass"
   }
 ]

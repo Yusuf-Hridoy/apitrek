@@ -12,7 +12,7 @@ from core.assertion_rules import (
     borrowed_value_reason,
     case_has_nothing_to_check,
 )
-from core.test_executor import card_skip_reason
+from core.test_executor import MISBEHAVING_SERVER_REASON, card_skip_reason, expects_only_5xx
 from exports.rule_translator import PY_HELPERS, plan_rule, pytest_lines
 
 
@@ -196,6 +196,13 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
             f'    """{_safe_docstring(docstring)}"""',
             request_call,
         ]
+        if expects_only_5xx(case):
+            # As in the app: only a 5xx reply can show this; a healthy reply
+            # is a skip, never a failure.
+            test_lines += [
+                "    if response.status_code < 500:",
+                f"        pytest.skip({_py_str_literal(MISBEHAVING_SERVER_REASON)})",
+            ]
 
         assertion_lines = _build_assertions_for_case(case, sample, ep or endpoint, stability)
         if not assertion_lines:

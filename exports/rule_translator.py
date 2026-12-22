@@ -22,6 +22,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.assertion_rules import (
+    late_condition_reason,
     AMBIGUOUS_COMPOUND_REASON,
     EMPTY_LIST_REASON,
     ERROR_CODE_ON_CARD_REASON,
@@ -159,6 +160,9 @@ def _plan_part(rule: str, assertion_card: bool, conditional: bool,
     part = _plan_check(rule, assertion_card, conditional, request_url, names)
     if part["kind"] == "skip":
         return part
+    late = late_condition_reason(rule)
+    if late is not None:
+        return _skip(late)
     checked = "status" if part["kind"] == "status" else "field"
     leftover = leftover_text(rule, names, checked)
     if leftover is not None:
