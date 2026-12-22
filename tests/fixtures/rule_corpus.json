@@ -5167,5 +5167,420 @@
     },
     "expected": "not_verifiable",
     "note": "round 7: #3 live Wrong FAIL: the client sent %25ZZ, so the API never saw the malformed URL"
+  },
+  {
+    "rule": "email field must match RFC‑5322 email pattern",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "email": "a@b.co"
+      },
+      {
+        "email": "bad"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 8: #1 live Wrong PASS: only item 0 was read"
+  },
+  {
+    "rule": "'id' must be an integer",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "id": 1
+      },
+      {
+        "id": "2"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 8: #1 list reply, item 1 wrong type"
+  },
+  {
+    "rule": "Response must contain 'email'",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "email": "a@b.co"
+      },
+      {
+        "x": 1
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 8: #1 list reply, item 1 missing"
+  },
+  {
+    "rule": "email field must match RFC‑5322 email pattern",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "email": "user0@example.com"
+      },
+      {
+        "email": "user1@example.com"
+      },
+      {
+        "email": "user2@example.com"
+      },
+      {
+        "email": "user3@example.com"
+      },
+      {
+        "email": "user4@example.com"
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 8: #1 every item checked"
+  },
+  {
+    "rule": "All 'userId' values in response must equal the userId supplied in the query string",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1
+      },
+      {
+        "userId": 2
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 8: #1 'All' values vs the query value",
+    "request_url": "https://jsonplaceholder.typicode.com/posts?userId=1"
+  },
+  {
+    "rule": "All 'userId' values in response must equal the userId supplied in the query string",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1
+      },
+      {
+        "userId": 1
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 8: #1 'All' is a word of the each-item check",
+    "request_url": "https://jsonplaceholder.typicode.com/posts?userId=1"
+  },
+  {
+    "rule": "'id' must be an integer",
+    "status": 200,
+    "headers": {},
+    "body": [],
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 8: #1 an empty list has no items to check"
+  },
+  {
+    "rule": "Field 'id' type integer and value must equal the numeric ID supplied in the path",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 8: #3 type and value",
+    "request_url": "https://jsonplaceholder.typicode.com/users/1"
+  },
+  {
+    "rule": "Field 'id' type integer and value must equal the numeric ID supplied in the path",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "1"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 8: #3 live Wrong PASS: type dropped",
+    "request_url": "https://jsonplaceholder.typicode.com/users/1"
+  },
+  {
+    "rule": "'id' type integer and must equal 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "1"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 8: #3 type form"
+  },
+  {
+    "rule": "Field 'name' type string and must not be empty",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "name": ""
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 8: #3 type form + not empty"
+  },
+  {
+    "rule": "Server must not exceed 200 ms average response time under normal load (≤10 concurrent requests)",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 8: #4 not a field"
+  },
+  {
+    "rule": "Extra field does not cause failure",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": false,
+    "note": "round 8: #4 nothing was checked"
+  },
+  {
+    "rule": "each object contains integer userId matching request",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1
+      },
+      {
+        "userId": 1
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "round 8: #4 compared with the sent URL",
+    "request_url": "https://jsonplaceholder.typicode.com/posts?userId=1"
+  },
+  {
+    "rule": "each object contains integer userId matching request",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1
+      },
+      {
+        "userId": 2
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": false,
+    "note": "round 8: #4 compared with the sent URL",
+    "request_url": "https://jsonplaceholder.typicode.com/posts?userId=1"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-30",
+      "category": "negative",
+      "title": "Path traversal",
+      "request": {
+        "method": "GET",
+        "endpoint": "https://jsonplaceholder.typicode.com/users/../1"
+      },
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 404,
+    "headers": {},
+    "body": {},
+    "expected": "not_verifiable",
+    "note": "round 8: #2 the client removed the dot segment"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-31",
+      "category": "negative",
+      "title": "Path traversal",
+      "request": {
+        "method": "GET",
+        "endpoint": "https://jsonplaceholder.typicode.com/users/1/../../etc/passwd"
+      },
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 404,
+    "headers": {},
+    "body": {},
+    "expected": "not_verifiable",
+    "note": "round 8: #2 the client removed the dot segment"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-32",
+      "category": "negative",
+      "title": "Path traversal",
+      "request": {
+        "method": "GET",
+        "endpoint": "https://jsonplaceholder.typicode.com/users/./1"
+      },
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 404,
+    "headers": {},
+    "body": {},
+    "expected": "not_verifiable",
+    "note": "round 8: #2 the client removed the dot segment"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-33",
+      "category": "negative",
+      "title": "Encoded path traversal",
+      "request": {
+        "method": "GET",
+        "endpoint": "https://jsonplaceholder.typicode.com/users/..%2F..%2Fetc%2Fpasswd"
+      },
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 8: #2 an encoded traversal is sent as written and judged"
+  },
+  {
+    "rule": "data.users.email must be a valid email",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "data": {
+        "users": [
+          {
+            "email": "a@b.co"
+          },
+          {
+            "email": "nope"
+          }
+        ]
+      }
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 8: #1 a path that crosses a list checks every item"
+  },
+  {
+    "rule": "data.users.email must be a valid email",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "data": {
+        "users": [
+          {
+            "email": "a@b.co"
+          },
+          {
+            "email": "c@d.io"
+          }
+        ]
+      }
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 8: #1 a path that crosses a list checks every item"
+  },
+  {
+    "rule": "'price' must be at least 0",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "price": 1
+      },
+      {
+        "price": -1
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 8: #1 number limit on every item"
+  },
+  {
+    "rule": "'tags' must have at least 1 item",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "tags": [
+          "a"
+        ]
+      },
+      {
+        "tags": []
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 8: #1 count on every item"
+  },
+  {
+    "rule": "email_present",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "email": "a@b.co"
+      },
+      {
+        "x": 1
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": false,
+    "note": "round 8: #1 path-only rule on every item"
+  },
+  {
+    "rule": "password_absent",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "id": 1
+      },
+      {
+        "id": 2,
+        "password": "x"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": false,
+    "note": "round 8: #1 path-only absence searches every item"
+  },
+  {
+    "rule": "'items' must have at least 2 elements",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "items": [
+        1,
+        2
+      ]
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 8: #1 a path that ends at a list is about the list itself"
   }
 ]

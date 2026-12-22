@@ -17,11 +17,15 @@ import json
 import re
 import time
 from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
 from core.assertion_rules import (
+    EACH_CHECKED,
+    TYPE_UNCHECKED,
+    rule_checks_type,
     bare_path_reason,
     each_named_field,
     header_value_matches,
@@ -242,19 +246,41 @@ def prepared_url(method: str, url: str) -> str:
         return url
 
 
-def encoding_fixed_reason(url: str, sent_url: str) -> Optional[str]:
-    """Why a card can't be judged when the client re-quoted a broken "%"
-    escape before sending: the API never saw the malformed URL."""
+_ESCAPE_RE = re.compile(r"%(?:[0-9A-Fa-f]{2}|.{0,2})")
+
+
+def client_changed_url_reason(url: str, sent_url: str) -> Optional[str]:
+    """Why a card can't be judged when the HTTP client changed its URL
+    before sending: it removed "../" or "./" path segments, or re-quoted a
+    broken "%" escape. The API never saw what the card meant to send."""
     if sent_url == url:
         return None
-    broken = _BROKEN_PERCENT_RE.search(str(url))
-    if not broken:
+    written_path = urlsplit(str(url)).path
+    sent_path = urlsplit(str(sent_url)).path
+    segments = written_path.split("/")
+    if (".." in segments or "." in segments) and written_path != sent_path:
+        dots = "../" if ".." in segments else "./"
+        return (
+            f"The HTTP client removed the `{dots}` from the path before sending "
+            f"(`{written_path}` → `{sent_path or '/'}`), so the API never saw the "
+            "path-traversal attempt."
+        )
+    if not _BROKEN_PERCENT_RE.search(str(url)):
         return None
-    bad = "%" + broken.group(1)
+    # Name the first escape the client changed, and say when there are more.
+    changed = [m.group(0) for m in _ESCAPE_RE.finditer(str(url))
+               if "%25" + m.group(0)[1:] in str(sent_url)]
+    if not changed:
+        return None
+    more = ", and others" if len(changed) > 1 else ""
     return (
-        f"The HTTP client fixed the broken encoding ({bad} → %25{broken.group(1)}) before "
-        "sending, so the API never saw the malformed URL."
+        f"The HTTP client fixed the broken encoding ({changed[0]} → %25{changed[0][1:]}{more}) "
+        "before sending, so the API never saw the malformed URL."
     )
+
+
+# The old name, kept for callers.
+encoding_fixed_reason = client_changed_url_reason
 
 
 def card_skip_reason(
@@ -276,7 +302,7 @@ def card_skip_reason(
         test_case, endpoint, method, None, None)
     if dropped_credential_headers(test_case, req_headers):
         return OWN_LOGIN_REASON
-    fixed = encoding_fixed_reason(url, prepared_url(req_method, url))
+    fixed = client_changed_url_reason(url, prepared_url(req_method, url))
     if fixed:
         return fixed
     return _unmet_condition_reason(test_case, codes, url, req_headers, req_body, sample_etag)
@@ -661,6 +687,10 @@ def _check_rule_part(
                 return False, REQUEST_VALUE_REASON, False
             expected_value, request_ref = sent, ref["where"]
 
+    # A type word that no type check reads stays left over (safety net).
+    if not rule_checks_type(rule, expected_value, contains_value, count, number):
+        names.append(TYPE_UNCHECKED)
+
     # "response.headers['User-Agent']" names a header inside a path.
     unwrapped = unwrap_field_path(target) or target
     segments = unwrapped.split(".")
@@ -776,8 +806,9 @@ def _check_rule_part(
             if request_ref:
                 sent_text = _value_repr(expected_value, redact)
                 if values_equal(value, expected_value):
+                    type_ok = f" type {typed} OK ·" if typed else ""
                     return True, (
-                        f"field '{target}' matches the request's {request_ref} value {sent_text}"
+                        f"field '{target}'{type_ok} matches the request's {request_ref} value {sent_text}"
                     ), True
                 return False, (
                     f"field '{target}' is {_value_repr(value, redact)}, but the request's "
@@ -892,7 +923,7 @@ def _check_rule_part(
                     return False, (
                         f"item {i}: {label} is {_value_repr(value)}, expected {expected_value}"
                     ), True
-                return False, f"item {i}: {detail}", True
+                return False, f"item {i}: {_item_detail(detail)}", True
             if not verifiable and unverified is None:
                 unverified = f"item {i}: {detail}"
             if first_detail is None:
@@ -904,7 +935,13 @@ def _check_rule_part(
                           f"value {_value_repr(expected_value)}"), True
         return True, f"all {len(items)} items: {first_detail}", True
 
-    if rule_applies_to_each_item(rule) and not wants_absent:
+    # A list reply (or a list the path crosses before its last part): a field
+    # rule runs on every item, the same way the "each item" rules do — never
+    # on item 0 alone.
+    list_reply = (not wants_absent and not header_path and "header" not in lowered
+                  and list_route(response_data, target, unwrapped))
+    if (rule_applies_to_each_item(rule) or list_reply) and not wants_absent:
+        names.append(EACH_CHECKED)
         return _check_each()
 
     if header_path:
@@ -1003,6 +1040,21 @@ def _check_path_only(data: Any, path_rule: Dict[str, str]) -> Tuple[bool, str, b
     absent, "_present"/"_exists" present; a bare path not in the reply is
     Needs review."""
     path, mode = path_rule["path"], path_rule["mode"]
+    if list_route(data, path, path) and not (mode == "absent" and "." not in path):
+        # A list reply: every item, never item 0 alone.
+        items, rest = _find_list(data, path)
+        if not items:
+            return False, EMPTY_LIST_REASON, False
+        for i, item in enumerate(items):
+            found = resolve_field_path(item, rest)[0] if rest else True
+            if mode == "absent" and found:
+                return False, f"item {i}: field '{path}' is present but must not be", True
+            if mode != "absent" and not found:
+                if mode == "present":
+                    return False, f"item {i}: field '{path}' MISSING", True
+                return False, bare_path_reason(path), False
+        state = "absent" if mode == "absent" else "present"
+        return True, f"all {len(items)} items: field '{path}' {state}", True
     if mode == "absent":
         if "." not in path:
             where = find_key_path(data, path)
@@ -1172,6 +1224,28 @@ def _check_number(label: str, value: Any, number: Dict[str, Any],
     if number_matches(value, number):
         return True, f"{label} is {shown} ({expected})", True
     return False, f"{label} is {shown}, expected {expected}", True
+
+
+def list_route(data: Any, target: str, unwrapped: str) -> bool:
+    """True when a field rule must run on every item: the reply is a list,
+    or the path crosses a list before its last part. A path that ends at a
+    list ("'items' must have 2 elements") is about the list itself."""
+    for path in (target, unwrapped):
+        located = _find_list(data, path)
+        if located is None:
+            continue
+        items, rest = located
+        if not (isinstance(data, list) or rest):
+            continue
+        return not items or any(isinstance(item, dict) for item in items)
+    return False
+
+
+def _item_detail(detail: str) -> str:
+    """"field 'email' present, not an email" reads "field 'email' is not an
+    email" when it names one bad item."""
+    detail = re.sub(r"^(field '[^']*') present, (not )", r"\1 is \2", detail)
+    return re.sub(r"^(field '[^']*') present, ", r"\1 ", detail)
 
 
 def _find_list(data: Any, path: str) -> Optional[Tuple[list, str]]:
@@ -1446,7 +1520,7 @@ def execute_test_case(
             ),
         })
         if unjudged_reason is None:
-            unjudged_reason = encoding_fixed_reason(url, sent_url)
+            unjudged_reason = client_changed_url_reason(url, sent_url)
         if unjudged_reason is None and dropped_credential_headers(test_case, req_headers):
             # The test is about its own token; judging the request without
             # it would judge a different test.

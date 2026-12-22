@@ -761,7 +761,8 @@ def test_list_root_with_nullable_object_postman_targets_first_item():
         [{"id": 3, "m": {"z": 2}}],
     ]
     pm_text = _assert_generated_checks_pass_all_calls(calls, ['"m.z" present'])
-    assert "jsonData[0]" in pm_text
+    # Round 8: every item, never item 0 alone.
+    assert "jsonData.forEach(function (item) {" in pm_text
     assert "pm.expect(jsonData).to.have.property" not in pm_text
 
 
@@ -772,7 +773,7 @@ def test_list_root_postman_without_stability_targets_first_item():
     sample = [{"id": 1, "name": "a"}]
     pm_text = "\n".join(postman_assertions(sample, ['has "id"'], None))
     assert "pm.expect(jsonData).to.be.an('array');" in pm_text
-    assert 'pm.expect(jsonData[0]).to.have.property("name");' in pm_text
+    assert '        pm.expect(item).to.have.property("name");' in pm_text
     assert "pm.expect(jsonData).to.have.property" not in pm_text
 
 
@@ -783,7 +784,8 @@ def test_list_root_postman_without_stability_targets_first_item():
 # Exception: the list_root postman baseline was `pm.expect(jsonData).to.have.
 # property("name")`, which always fails against an array — round 2 fixed it to
 # check jsonData[0] (see test_list_root_postman_*), so that one line differs
-# from 8f1f241 on purpose.
+# from 8f1f241 on purpose. Round 8: a list root checks every item, not item 0,
+# so the list_root lines loop on purpose too.
 GOLDEN_8F1F241 = {
     "object_root": {
         "sample": {"id": 1, "name": "x", "price": 9.5, "active": True},
@@ -813,17 +815,19 @@ GOLDEN_8F1F241 = {
         "pytest": [
             '    data = response.json()',
             '    assert isinstance(data, list) and len(data) > 0',
-            '    item = data[0]',
-            '    # Validation: has "id"',
-            '    assert item["id"] is not None',
-            '    assert isinstance(item["id"], int)',
-            '    assert isinstance(item["name"], str)',
+            '    for item in data:',
+            '        # Validation: has "id"',
+            '        assert item["id"] is not None',
+            '        assert isinstance(item["id"], int)',
+            '        assert isinstance(item["name"], str)',
         ],
         "postman": [
             '    var jsonData = pm.response.json();',
             "    pm.expect(jsonData).to.be.an('array');",
-            "    pm.expect(jsonData[0][\"id\"]).to.be.a('number');",
-            '    pm.expect(jsonData[0]).to.have.property("name");',
+            '    jsonData.forEach(function (item) {',
+            "        pm.expect(item[\"id\"]).to.be.a('number');",
+            '        pm.expect(item).to.have.property("name");',
+            '    });',
         ],
     },
     "nested": {

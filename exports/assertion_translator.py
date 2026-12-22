@@ -395,7 +395,9 @@ def pytest_assertions(response: Any, rules: List[str], stability: Optional[dict]
             base = "    "
         sample = response[0] if response else {}
         fields = _flatten(sample)
-        lines.append(base + "item = data[0]")
+        # Every item is checked, as in the app — never item 0 alone.
+        lines.append(base + "for item in data:")
+        base += "    "
         prefix_acc = "item"
     else:
         root_guard = False
@@ -534,6 +536,7 @@ def postman_assertions(response: Any, rules: List[str], stability: Optional[dict
 
     lines = ["    var jsonData = pm.response.json();"]
     root_guard = False
+    list_loop = False
     if isinstance(response, list):
         lines.append("    pm.expect(jsonData).to.be.an('array');")
         root_info = _root_list_info(stability)
@@ -545,7 +548,11 @@ def postman_assertions(response: Any, rules: List[str], stability: Optional[dict
             base = "    "
         sample = response[0] if response else {}
         fields = _flatten(sample)
-        prefix = "jsonData[0]"
+        # Every item is checked, as in the app — never item 0 alone.
+        lines.append(base + "jsonData.forEach(function (item) {")
+        base += "    "
+        prefix = "item"
+        list_loop = True
     else:
         base = "    "
         fields = _flatten(response)
@@ -584,11 +591,13 @@ def postman_assertions(response: Any, rules: List[str], stability: Optional[dict
         t = _jstype(v)
         if t:
             info = _flaky_for(_dotted(path), stability)
-            # A list-root response checks the first item (prefix is
-            # "jsonData[0]"), never the array itself.
+            # A list-root response checks every item (prefix is "item"),
+            # never the array itself.
             checks = [f'pm.expect({prefix}).to.have.property("{path[0][0]}");']
             _emit_js_guarded(lines, _js_guard_segments(path, prefix, info, stability), checks, base)
 
+    if list_loop:
+        lines.append(base[:-4] + "});")
     if root_guard:
         lines.append("    }")
     return lines

@@ -945,6 +945,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function skippedResult(entry) {
         const skip = entry.data.skip || {};
         return {
+            decided_in_browser: true,
             passed: false,
             outcome: 'skipped',
             expected_status: entry.data.expected ? entry.data.expected.status_code ?? null : null,
@@ -972,6 +973,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function notRunResult(err) {
         return {
+            decided_in_browser: true,
             passed: false,
             outcome: 'not_run',
             expected_status: null,
@@ -1132,20 +1134,15 @@ document.addEventListener('DOMContentLoaded', () => {
         return `Run complete: ${parts.join(', ')}`;
     }
 
-    // Skipped and not-run results are decided in the browser, so the server
-    // never saw them. Save them in one call (outcome and reason only, no
-    // request data) so a History reload shows them instead of "Pending".
+    // Skipped and not-run results decided in the browser never reached the
+    // server. Save them in one call (outcome and reason only, no request
+    // data) so a History reload shows them instead of "Pending". A not-run
+    // result the server returned is already saved, with its time.
     // Returns false only when a save was needed and failed.
     async function saveClientResults() {
         if (!lastSessionId) return true;
-        const results = caseCards
-            .filter((entry) => entry.execResult
-                && ['skipped', 'not_run'].includes(outcomeOf(entry.execResult)))
-            .map((entry) => ({
-                test_case_id: String(entry.data.id),
-                outcome: outcomeOf(entry.execResult),
-                error_message: entry.execResult.error_message || '',
-            }));
+        // Only results the browser decided; the server saved its own.
+        const results = window.ApitrekFormat.resultsToSave(caseCards);
         if (!results.length) return true;
         try {
             const res = await fetch(`/api/history/sessions/${lastSessionId}/results`, {

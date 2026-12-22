@@ -22,6 +22,9 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.assertion_rules import (
+    EACH_CHECKED,
+    TYPE_UNCHECKED,
+    rule_checks_type,
     bare_path_reason,
     each_named_field,
     header_value_rule,
@@ -173,9 +176,21 @@ def _plan_part(rule: str, assertion_card: bool, conditional: bool,
         return _skip(late)
     checked = "status" if part["kind"] == "status" else "field"
     leftover = leftover_text(rule, names, checked)
+    if leftover is not None and _may_run_on_items(part) \
+            and leftover_text(rule, names + [EACH_CHECKED], checked) is None:
+        # "All 'userId' values …": understood only when it runs on every
+        # item of a list reply; on a single object it stays left over.
+        part["not_list_skip"] = _leftover_reason(leftover)
+        return part
     if leftover is not None:
         return _skip(_leftover_reason(leftover))
     return part
+
+
+def _may_run_on_items(part: Dict[str, Any]) -> bool:
+    """A plain field check runs on every item of a list reply (the live
+    ``list_route``); an absence check does only for a path-only rule."""
+    return part["kind"] == "field" and (part.get("path_only") or not part["spec"]["absent"])
 
 
 def _bare_spec(target: str, absent: bool = False, optional: Any = None) -> Dict[str, Any]:
@@ -212,9 +227,11 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
         if path_rule["mode"] == "absent":
             if "." not in path:
                 return {"kind": "absent_deep", "key": path, "target": path}
-            return {"kind": "field", "spec": _bare_spec(path, absent=True)}
+            return {"kind": "field", "spec": _bare_spec(path, absent=True),
+                    "unwrapped": path, "path_only": True}
         optional = bare_path_reason(path) if path_rule["mode"] == "bare" else None
-        return {"kind": "field", "spec": _bare_spec(path, optional=optional)}
+        return {"kind": "field", "spec": _bare_spec(path, optional=optional),
+                "unwrapped": path, "path_only": True}
     header_rule = header_value_rule(rule)
     if header_rule is not None:
         names.extend([header_rule["name"], header_rule["value"]])
@@ -285,6 +302,8 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
             if sent is None:
                 return _skip(REQUEST_VALUE_REASON)
             expected_value, request_ref = sent, ref["where"]
+    if not rule_checks_type(rule, expected_value, contains_value, count, number):
+        names.append(TYPE_UNCHECKED)
 
     unwrapped = unwrap_field_path(target) or target
     segments = unwrapped.split(".")
@@ -327,7 +346,7 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
         return {"kind": "header", "name": target, "spec": spec}
     if wants_absent and len(segments) == 1 and "[" not in unwrapped:
         return {"kind": "absent_deep", "key": unwrapped, "target": target}
-    return {"kind": "field", "spec": spec}
+    return {"kind": "field", "spec": spec, "unwrapped": unwrapped}
 
 
 _NAMED_HEADER_RE = re.compile(r"\b([A-Za-z][\w-]*)\s+header\b", re.IGNORECASE)
@@ -373,7 +392,8 @@ def _walk(node, parts):
 
 def _get(data, path):
     """A dotted path as Apitrek reads it: as written, then without a
-    response./body./json. wrapper; a list is read through its first item."""
+    response./body./json. wrapper. Inside a path a list is read through its
+    first item; a rule on a list reply runs on every item (_list_items)."""
     parts = path.split(".")
     found, value = _walk(data, parts)
     if not found and len(parts) > 1 and parts[0].lower() in _WRAPPERS:
@@ -500,6 +520,22 @@ def _header_value_ok(name, actual, mode, want):
     if mode == "contains":
         return want.strip().lower() in got.lower()
     return re.sub(r"\\s+", "", got).lower() == re.sub(r"\\s+", "", want).lower()
+
+
+def _list_items(data, target, unwrapped):
+    """(items, rest) when a field rule runs on every item: the reply is a
+    list, or the path crosses a list before its last part. Else None."""
+    for path in (target, unwrapped):
+        located = _find_list(data, path)
+        if located is None:
+            continue
+        items, rest = located
+        if not (isinstance(data, list) or rest):
+            continue
+        if not items or any(isinstance(item, dict) for item in items):
+            return located
+        return None
+    return None
 
 
 def _optional(check):
@@ -800,17 +836,34 @@ def _py_part(part: Dict[str, Any], ind: str, sample: Any) -> List[str]:
     # a plain field
     spec = part["spec"]
     target = spec["target"]
-    out = [f"{ind}found, value = _get(data, {target!r})"]
+    out: List[str] = []
     if spec["schema_word"]:
-        out += [f"{ind}if not found:", f"{ind}    pytest.skip({SCHEMA_REASON!r})"]
+        out += [f"{ind}found, value = _get(data, {target!r})",
+                f"{ind}if not found:", f"{ind}    pytest.skip({SCHEMA_REASON!r})"]
+    single = ind
+    if _may_run_on_items(part):
+        # A list reply: every item, like the app — never item 0 alone.
+        out += [f"{ind}located = _list_items(data, {target!r}, {part['unwrapped']!r})",
+                f"{ind}if located is not None:",
+                f"{ind}    items, rest = located",
+                f"{ind}    if not items:",
+                _skip_line(ind + "        ", EMPTY_LIST_REASON),
+                f"{ind}    def check(found, value):"]
+        out += _field_body(spec, "found", "value", ind + "        ") or [f"{ind}        pass"]
+        out += [f"{ind}    _check_each([(item, *(_get(item, rest) if rest else (True, item))) "
+                f"for item in items], check)",
+                f"{ind}else:"]
+        single = ind + "    "
+        if part.get("not_list_skip"):
+            out.append(_skip_line(single, part["not_list_skip"]))
     simple = isinstance(sample, dict) and "." not in target and target in sample
     if simple:
         # Readable form for a top-level key: data["id"].
-        out = out[1:] if not spec["schema_word"] else out
         key = json.dumps(target)
         return out + _field_body(spec, f"isinstance(data, dict) and {key} in data",
-                                 f"data[{key}]", ind, sample.get(target), True)
-    return out + _field_body(spec, "found", "value", ind)
+                                 f"data[{key}]", single, sample.get(target), True)
+    return out + [f"{single}found, value = _get(data, {target!r})"] + \
+        _field_body(spec, "found", "value", single)
 
 
 def pytest_lines(plan: Dict[str, Any], sample: Any = None, indent: str = "    ") -> List[str]:
@@ -967,6 +1020,28 @@ JS_EVALUATOR = r"""var apitrek = (function () {
     if (s.expected !== null && s.expected !== undefined) { return same(h[1], s.expected) ? {} : {fail: "header '" + name + "' value differs"}; }
     return {};
   }
+  function listItems(d, target, unwrapped) {
+    var paths = [target, unwrapped];
+    for (var i = 0; i < paths.length; i++) {
+      var l = findList(d, paths[i]);
+      if (!l) { continue; }
+      if (!(Array.isArray(d) || l[1])) { continue; }
+      if (!l[0].length || l[0].some(function (it) { return it && typeof it === "object" && !Array.isArray(it); })) { return l; }
+      return null;
+    }
+    return null;
+  }
+  function eachRun(l, spec) {
+    if (!l[0].length) { return {skip: "the list is empty"}; }
+    var skipped = null;
+    for (var k = 0; k < l[0].length; k++) {
+      var g = l[1] ? get(l[0][k], l[1]) : [true, l[0][k]];
+      var res = field(spec, g[0], g[1], spec.target);
+      if (res.fail) { return {fail: "item " + k + ": " + res.fail}; }
+      if (res.skip && !skipped) { skipped = res.skip; }
+    }
+    return skipped ? {skip: skipped} : {};
+  }
   function part(p, d) {
     var r;
     switch (p.kind) {
@@ -1035,18 +1110,16 @@ JS_EVALUATOR = r"""var apitrek = (function () {
         var l = findList(d, p.spec.target) || findList(d, p.unwrapped);
         if (!l && p.list_name) { r = get(d, p.list_name); l = (r[0] && Array.isArray(r[1])) ? [r[1], p.unwrapped] : null; }
         if (!l) { return {skip: "no list found"}; }
-        if (!l[0].length) { return {skip: "the list is empty"}; }
-        var skipped = null;
-        for (var k = 0; k < l[0].length; k++) {
-          var g = l[1] ? get(l[0][k], l[1]) : [true, l[0][k]];
-          var res = field(p.spec, g[0], g[1], p.spec.target);
-          if (res.fail) { return {fail: "item " + k + ": " + res.fail}; }
-          if (res.skip && !skipped) { skipped = res.skip; }
-        }
-        return skipped ? {skip: skipped} : {};
+        return eachRun(l, p.spec);
       default:
         r = get(d, p.spec.target);
         if (!r[0] && p.spec.schema_word) { return {skip: "no schema was given"}; }
+        if (p.path_only || !p.spec.absent) {
+          // A list reply: every item, like the app — never item 0 alone.
+          var items = listItems(d, p.spec.target, p.unwrapped);
+          if (items) { return eachRun(items, p.spec); }
+          if (p.not_list_skip) { return {skip: p.not_list_skip}; }
+        }
         return field(p.spec, r[0], r[1], p.spec.target);
     }
   }

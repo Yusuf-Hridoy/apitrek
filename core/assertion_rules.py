@@ -155,7 +155,10 @@ def _unquoted_value_after(text: str, start: int) -> Optional[str]:
 
 # Words that are never a field name: "id field equals 10" names "id".
 _FILLER_NAMES = {"field", "the", "value", "response", "body", "key", "property", "attribute",
-                 "exactly", "only", "following", "fields", "keys", "properties"}
+                 "exactly", "only", "following", "fields", "keys", "properties",
+                 # "Server must not exceed …", "Extra field does not …": the
+                 # subject of the sentence, never a field unless quoted.
+                 "server", "extra", "client", "request"}
 
 # "id field equals 10", "the name field must not be empty": an unquoted name
 # before field/key/property/attribute at the start of the rule.
@@ -734,7 +737,7 @@ def each_list_name(rule: str) -> Optional[str]:
     return unwrap_field_path(name) or (None if name.lower() in _WRAPPER_PREFIXES else name)
 
 
-EMPTY_LIST_REASON = "The list is empty, so there's nothing to check."
+EMPTY_LIST_REASON = "The list is empty, so there were no items to check."
 NO_LIST_REASON = "This rule is about every item in a list, and Apitrek couldn't find the list."
 
 
@@ -747,7 +750,9 @@ _REQUEST_REF_RE = re.compile(
     r"(?:(?P<desc>[\w' -]{0,40}?)\s+)?(?:(?:supplied|provided|passed|given|sent|used|specified)\s+)?"
     r"(?:in|from|on|of)\s+the\s+(?:request(?:'s)?\s+)?"
     r"(?P<where>path|url|route|query(?:\s+string)?|request)\b"
-    r"|\b(?:equal(?:s)?(?:\s+to)?|==|match(?:es|ing)?|same\s+as)\s+the\s+request's\s+(?P<desc2>[\w-]+)",
+    r"|\b(?:equal(?:s)?(?:\s+to)?|==|match(?:es|ing)?|same\s+as)\s+the\s+request's\s+(?P<desc2>[\w-]+)"
+    # "integer userId matching request": the value sent in the request.
+    r"|\bmatch(?:es|ing)?\s+(?:the\s+)?(?P<plain>request)\b",
     re.IGNORECASE,
 )
 
@@ -762,6 +767,8 @@ def request_value_reference(rule: str) -> Optional[Dict[str, str]]:
         return None
     if match.group("desc2"):
         return {"where": "request", "desc": match.group("desc2").lower()}
+    if match.group("plain"):
+        return {"where": "request", "desc": ""}
     where = match.group("where").lower()
     if where in ("url", "route"):
         where = "path"
@@ -796,16 +803,50 @@ def request_value(ref: Dict[str, str], field: str, request_url: Optional[str]) -
 # "integer equal to 99", "integer userId == 1": the type and the value are
 # both checked.
 _TYPED_VALUE_RE = re.compile(
-    r"\b(string|number|integer|boolean)\b(?:\s+[A-Za-z_]\w*)?\s+(?:equal(?:s)?(?:\s+to)?|==)",
+    r"\b(string|number|integer|boolean)\b(?:\s+[A-Za-z_]\w*)?\s+"
+    r"(?:equal(?:s)?(?:\s+to)?|==|match(?:es|ing)?)",
+    re.IGNORECASE,
+)
+# "Field 'id' type integer and value must equal …", "'id' integer type …".
+_TYPE_FORM_RE = re.compile(
+    r"\btype\s+(string|number|integer|boolean)\b|\b(string|number|integer|boolean)\s+type\b",
     re.IGNORECASE,
 )
 
 
 def typed_value_word(rule: str) -> Optional[str]:
-    """The type word written next to an equality ("integer equal to 1")."""
+    """The type word written next to an equality ("integer equal to 1"), or
+    in a "type integer" / "integer type" form."""
     text = _blank_spans(str(rule), [(m.start(), m.end()) for m in _QUOTED_RE.finditer(str(rule))])
     match = _TYPED_VALUE_RE.search(text)
-    return match.group(1).lower() if match else None
+    if match:
+        return match.group(1).lower()
+    form = _TYPE_FORM_RE.search(text)
+    return (form.group(1) or form.group(2)).lower() if form else None
+
+
+# A type word counts as used only when a type check really runs.
+TYPE_UNCHECKED = "\x00type-unchecked"
+# A field rule that ran on every item of a list: "All"/"every"/"each" and
+# "values" are words of that check.
+EACH_CHECKED = "\x00each-checked"
+
+
+def rule_checks_type(rule: str, expected_value: Any, contains_value: Any,
+                     count: Any, number: Any) -> bool:
+    """True when the field check reads a type word: the same order as the
+    runner (a value compare uses only a type written next to it)."""
+    if count is not None or number is not None or contains_value is not None:
+        return False
+    if expected_value is not None:
+        return typed_value_word(rule) is not None
+    each = _EACH_RE.search(str(rule))
+    lowered = (rule[: each.start()] + " " + rule[each.end():]).lower() if each else str(rule).lower()
+    if format_rule(rule, ("string", "number", "integer", "boolean", "array", "object")):
+        return True
+    if re.search(r"\b(non-?negative|positive)\s+integer\b", lowered):
+        return True
+    return any(w in lowered for w in ("string", "number", "integer", "boolean", "array", "object"))
 
 
 def unwrap_field_path(dotted: str) -> Optional[str]:
@@ -1926,7 +1967,8 @@ _KIND_WORDS = {
                "equal", "positive", "negative", "non-negative", "nonnegative", "integer",
                "number", "not"},
     "each": {"each", "every", "all", "item", "items", "object", "objects", "entry",
-             "entries", "element", "elements", "record", "records", "list", "array", "where"},
+             "entries", "element", "elements", "record", "records", "list", "array", "where",
+             "values"},
     "type_pairs": {"int", "str", "bool", "list", "valid", "email", "e-mail", "url", "uri",
                    "uuid", "date", "datetime", "timestamp", "format", "non-empty", "nonempty"},
     "request_url": {"request", "requested", "sent", "actual", "original", "url", "uri"},
@@ -2034,6 +2076,11 @@ def leftover_text(rule: str, names: List[str], checked: Optional[str] = None) ->
     blanks += [(m.start(), m.end()) for m in _REASON_RE.finditer(text)]
     blanks += [(m.start(), m.end()) for m in _ANY_CODE_RE.finditer(text)]
     kinds = rule_kinds(text)
+    if TYPE_UNCHECKED in names:
+        # "type integer" with no type check run is left over.
+        kinds.discard("type")
+    if EACH_CHECKED in names:
+        kinds.add("each")
     if checked == "status":
         kinds &= {"status"}
     elif checked == "field":

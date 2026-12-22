@@ -77,7 +77,7 @@ def test_found_in_list_response_uses_first_item():
     assert ev["path"] == "id"
     assert ev["from_list"] is True
     assert ev["value_preview"] == "7"
-    assert "first item of the list" in ev["detail"]
+    assert "first item of the list; a run checks every item" in ev["detail"]
 
 
 def test_not_in_response_names_the_field():

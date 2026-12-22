@@ -1,4 +1,4 @@
-// Small display helpers shared by the page and the node tests.
+// Small helpers shared by the page and the node tests.
 (function (root) {
     'use strict';
 
@@ -18,7 +18,27 @@
         return JSON.stringify(parsed, null, 2);
     }
 
-    const api = { prettyBody };
+    // Skipped and not-run results decided in the browser never reached the
+    // server, so the page saves them. A not-run result the server returned
+    // (e.g. a header the HTTP client refused) was already saved with its
+    // time; saving it again without one made the reloaded total differ.
+    function resultsToSave(entries) {
+        return (entries || [])
+            .filter((entry) => entry.execResult && entry.execResult.decided_in_browser
+                && ['skipped', 'not_run'].includes(entry.execResult.outcome))
+            .map((entry) => ({
+                test_case_id: String(entry.data.id),
+                outcome: entry.execResult.outcome,
+                error_message: entry.execResult.error_message || '',
+            }));
+    }
+
+    // The summary-bar total, added up the same way live and after a reload.
+    function totalDuration(results) {
+        return (results || []).reduce((sum, r) => sum + ((r && r.duration_ms) || 0), 0);
+    }
+
+    const api = { prettyBody, resultsToSave, totalDuration };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.ApitrekFormat = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -337,7 +337,8 @@ def explain_grounding(rule: str, response: Any) -> Dict[str, Any]:
             value_type=_value_type(value),
             value_preview=_mask_preview(_value_preview(value), path),
             detail="Found in the fetched response."
-            + (" Checked against the first item of the list." if from_list else ""),
+            + (" Found in the first item of the list; a run checks every item."
+               if from_list else ""),
         )
         return ev
 

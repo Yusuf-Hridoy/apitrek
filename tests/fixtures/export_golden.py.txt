@@ -58,7 +58,8 @@ def _walk(node, parts):
 
 def _get(data, path):
     """A dotted path as Apitrek reads it: as written, then without a
-    response./body./json. wrapper; a list is read through its first item."""
+    response./body./json. wrapper. Inside a path a list is read through its
+    first item; a rule on a list reply runs on every item (_list_items)."""
     parts = path.split(".")
     found, value = _walk(data, parts)
     if not found and len(parts) > 1 and parts[0].lower() in _WRAPPERS:
@@ -185,6 +186,22 @@ def _header_value_ok(name, actual, mode, want):
     if mode == "contains":
         return want.strip().lower() in got.lower()
     return re.sub(r"\s+", "", got).lower() == re.sub(r"\s+", "", want).lower()
+
+
+def _list_items(data, target, unwrapped):
+    """(items, rest) when a field rule runs on every item: the reply is a
+    list, or the path crosses a list before its last part. Else None."""
+    for path in (target, unwrapped):
+        located = _find_list(data, path)
+        if located is None:
+            continue
+        items, rest = located
+        if not (isinstance(data, list) or rest):
+            continue
+        if not items or any(isinstance(item, dict) for item in items):
+            return located
+        return None
+    return None
 
 
 def _optional(check):

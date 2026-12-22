@@ -75,8 +75,9 @@ def test_equal_to_messages():
         True, "field 'id' value matches, type integer OK", True)
     rule = "Field 'id' must be an integer equal to the numeric ID supplied in the path"
     url = "https://jsonplaceholder.typicode.com/users/1"
+    # Round 8: the type check is named too.
     assert check(rule, {"id": 1}, url=url) == (
-        True, "field 'id' matches the request's path value '1'", True)
+        True, "field 'id' type integer OK · matches the request's path value '1'", True)
     assert check(rule, {"id": 2}, url=url) == (
         False, "field 'id' is 2, but the request's path has '1'", True)
     assert check(rule, {"id": 2}, url="https://jsonplaceholder.typicode.com/users/me") == (
@@ -88,7 +89,7 @@ def test_each_item_messages():
     assert check(rule, [{"userId": 1}, {"userId": 2}]) == (
         False, "item 1: userId is 2, expected 1", True)
     assert check(rule, [{"userId": 1}, {"userId": 1}])[:1] == (True,)
-    assert check(rule, []) == (False, "The list is empty, so there's nothing to check.", False)
+    assert check(rule, []) == (False, "The list is empty, so there were no items to check.", False)
     assert check("each item in data has userId == 1", {"data": [{"userId": 1}, {"userId": 3}]}) == (
         False, "item 1: userId is 3, expected 1", True)
 
