@@ -281,6 +281,8 @@ def _generate_tests(request: Request, response: Response, payload: GenerateReque
 
     if "_error" in result:
         raise HTTPException(status_code=502, detail=result["_error"])
+    # Soft notes (a section the AI left out) go back with the results.
+    result["warnings"] = list(result.pop("_warnings", None) or [])
 
     # Assertions carry no LLM id of their own; give each a stable one so the
     # runner keys its execution result by something unique (an empty id would

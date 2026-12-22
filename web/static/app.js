@@ -909,8 +909,20 @@ document.addEventListener('DOMContentLoaded', () => {
     // logic changes.
     const GROUND_CHECKED_HTML = "<p class=\"ev-detail\">The AI couldn't point to the exact field when it wrote this rule, but the run checked it against the real response.</p>";
 
+    function restoredBody(text) {
+        const format = window.ApitrekFormat;
+        return format ? format.prettyBody(text || '') : (text || '');
+    }
+
     function updateGroundBadge(entry, outcome) {
-        if (entry.category !== 'assertion' || entry.data.grounded === true) return;
+        if (entry.category !== 'assertion') return;
+        if (entry.data.grounded === true) {
+            // "based on real reply" next to NEEDS REVIEW is shown grey, so it
+            // doesn't read as a green contradiction of the status.
+            const grounded = entry.el.querySelector('.ground-badge');
+            if (grounded) grounded.classList.toggle('ground-muted', outcome === 'needs_review');
+            return;
+        }
         const badge = entry.el.querySelector('.ground-badge');
         const panel = entry.el.querySelector('.ground-evidence');
         if (!badge || !panel) return;
@@ -2432,7 +2444,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 expected_status: entry.data.expected ? entry.data.expected.status_code ?? null : null,
                 actual_status: r.actual_status,
                 assertion_results: r.assertion_results || [],
-                actual_response_preview: r.actual_response || '',
+                // Same layout as the live run (stored JSON can be one line).
+                actual_response_preview: restoredBody(r.actual_response),
                 error_message: r.error_message || null,
                 duration_ms: r.duration_ms || 0,
             });
@@ -2703,6 +2716,22 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    const warningsNotice = document.getElementById('warningsNotice');
+
+    // Soft notes from Generate (a section the AI left out), as plain text.
+    function renderWarnings(data) {
+        if (!warningsNotice) return;
+        const warnings = (data && Array.isArray(data.warnings)) ? data.warnings : [];
+        warningsNotice.textContent = '';
+        warnings.forEach((text) => {
+            const line = document.createElement('p');
+            line.className = 'warning-line';
+            line.textContent = String(text);
+            warningsNotice.appendChild(line);
+        });
+        warningsNotice.classList.toggle('hidden', warnings.length === 0);
+    }
+
     function renderStabilityStrip(container, stability, assertions) {
         if (!stability) {
             container.innerHTML = '';
@@ -2743,7 +2772,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (assertions.length && lists.assertions) {
             const legend = document.createElement('p');
             legend.className = 'ground-legend';
-            legend.innerHTML = '<span class="ground-verified">✓ verified</span> = checked against the real fetched response &middot; <span class="ground-unverified">⚠ unverified</span> = model-generated, confirm before trusting &middot; <span class="ground-checked">checked on run</span> = the AI couldn\'t point to the field, but the run checked it against the real response &middot; click a badge to see why';
+            legend.innerHTML = '<span class="ground-verified">based on real reply</span> = the rule names a field found in the real fetched response &middot; <span class="ground-unverified">⚠ unverified</span> = model-generated, confirm before trusting &middot; <span class="ground-checked">checked on run</span> = the AI couldn\'t point to the field, but the run checked it against the real response &middot; click a badge to see why';
             lists.assertions.appendChild(legend);
             if (data.stability && data.stability.ran) {
                 const stabLegend = document.createElement('p');
@@ -2753,6 +2782,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
         renderDegradedBanner(data);
+        renderWarnings(data);
         refreshFunctionalScorecard();
         // Stability strip goes directly under the scorecard. The summary is
         // persisted with the session (sessions.stability_json), so a history
@@ -2895,7 +2925,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const groundBadge = `<button type="button"
                 class="ground-badge ${grounded ? 'ground-verified' : 'ground-unverified'}"
                 aria-expanded="false" aria-controls="${evId}"
-                title="Click to see why">${grounded ? '✓ verified' : '⚠ unverified'} <span class="ground-caret">▾</span></button>`;
+                title="Click to see why">${grounded ? 'based on real reply' : '⚠ unverified'} <span class="ground-caret">▾</span></button>`;
 
             // Stability tag mirrors the grounding badge: sibling panel,
             // lazy render, stopPropagation. Only dynamic/flaky are clickable.

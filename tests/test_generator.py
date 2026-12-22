@@ -138,8 +138,13 @@ def test_generate_test_cases_mock_missing_keys():
         mistral_client=mock_client,
     )
 
-    assert "_error" in result
-    assert "omitted keys" in result["_error"]
+    # Round 7: a left-out section is a soft warning, never an _error (that
+    # made the route answer 502).
+    assert "_error" not in result
+    assert result["_warnings"] == [
+        "The AI didn't write any edge cases this time. Generate again to try for some.",
+        "The AI didn't write any negative tests this time. Generate again to try for some.",
+    ]
     # Missing case lists are auto-filled as empty lists
     assert result.get("negative_test_cases") == []
     assert result.get("edge_cases") == []

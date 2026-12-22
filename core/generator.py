@@ -515,6 +515,14 @@ def flag_borrowed_values(
                 break
 
 
+# Plain-English notes for a section the AI left out (shown as a notice).
+MISSING_SECTION_WARNINGS = {
+    "positive_test_cases": "The AI didn't write any positive tests this time. Generate again to try for some.",
+    "negative_test_cases": "The AI didn't write any negative tests this time. Generate again to try for some.",
+    "edge_cases": "The AI didn't write any edge cases this time. Generate again to try for some.",
+}
+
+
 def _safe_error_response(error_message: str) -> Dict[str, Any]:
     """Return a structured error JSON that conforms to the expected schema."""
     return {
@@ -683,11 +691,14 @@ def generate_test_cases(
         missing_keys.discard("assertions")
 
     if missing_keys:
-        # Populate missing keys with empty lists so the user still gets usable results
-        for key in missing_keys:
+        # Populate missing keys with empty lists so the user still gets usable
+        # results. This is a soft note for the user (_warnings), never an
+        # _error: _error is only for a run with nothing usable.
+        warnings = parsed.setdefault("_warnings", [])
+        for key in sorted(missing_keys):
             parsed[key] = []
-        parsed.setdefault("_error", "")
-        parsed["_error"] += f" Note: LLM omitted keys {missing_keys}; filled with empty lists."
+            warnings.append(MISSING_SECTION_WARNINGS.get(
+                key, "The AI left out part of the tests this time. Generate again to try for it."))
 
     # Ensure all values are lists (defensive)
     for key in EXPECTED_TOP_KEYS:

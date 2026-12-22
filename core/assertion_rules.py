@@ -154,7 +154,8 @@ def _unquoted_value_after(text: str, start: int) -> Optional[str]:
 
 
 # Words that are never a field name: "id field equals 10" names "id".
-_FILLER_NAMES = {"field", "the", "value", "response", "body", "key", "property", "attribute"}
+_FILLER_NAMES = {"field", "the", "value", "response", "body", "key", "property", "attribute",
+                 "exactly", "only", "following", "fields", "keys", "properties"}
 
 # "id field equals 10", "the name field must not be empty": an unquoted name
 # before field/key/property/attribute at the start of the rule.
@@ -1286,6 +1287,9 @@ def _field_tokens(part: str) -> List[str]:
         return [keys["field"]] if keys["field"] else []
     if each_type_pairs(part):
         return []
+    header = header_value_rule(part)
+    if header:
+        return [header["name"]]
     equality = _equality_span(part)
     names = []
     for match in _QUOTED_RE.finditer(part):
@@ -1419,6 +1423,14 @@ _SMART_DOUBLE_RE = re.compile("[\u201c\u201d\u201e\u201f\u2033]")
 _EXAMPLE_ASIDE_RE = re.compile(r"\s*\(\s*(?:e\.\s?g\.?|i\.\s?e\.?|etc\.?)[^)]*\)", re.IGNORECASE)
 
 
+# "… an ETag header for caching": a trailing purpose, not a condition.
+_PURPOSE_RE = re.compile(
+    r"\s+for\s+(?:caching|cache\s+validation|security|performance|compatibility|debugging|"
+    r"tracing|monitoring|auditing|logging|observability|analytics)\b(?=\s*[.;]?\s*$)",
+    re.IGNORECASE,
+)
+
+
 def normalize_rule(rule: Any) -> str:
     """The one cleanup every rule gets before any parsing (runner, grounding
     and exports): Unicode hyphens and dashes become "-", non-breaking spaces
@@ -1429,7 +1441,8 @@ def normalize_rule(rule: Any) -> str:
     text = _POSSESSIVE_RE.sub("", text)
     text = _SMART_SINGLE_RE.sub("'", text)
     text = _SMART_DOUBLE_RE.sub('"', text)
-    return _EXAMPLE_ASIDE_RE.sub("", text)
+    text = _EXAMPLE_ASIDE_RE.sub("", text)
+    return _PURPOSE_RE.sub("", text)
 
 
 # --- rules that describe another scenario --------------------------------------
@@ -1618,6 +1631,114 @@ def each_item_field(rule: str) -> Optional[str]:
     return name
 
 
+# "For every object in the array, the userId value must …": the name before
+# "value"/"field" in an each-item rule.
+_THE_FIELD_VALUE_RE = re.compile(r"\bthe\s+([A-Za-z_]\w*)\s+(?:value|field)\b", re.IGNORECASE)
+
+
+def each_named_field(rule: str) -> Optional[str]:
+    match = _THE_FIELD_VALUE_RE.search(str(rule))
+    if not match or match.group(1).lower() in (_FILLER_NAMES | _QUANTIFIERS):
+        return None
+    return match.group(1)
+
+
+# --- a header with a value: "'Content-Type' header matching 'application/json'" ---
+
+_HEADER_VALUE_RE = re.compile(
+    r"(?:['\"](?P<q>[A-Za-z][\w-]*)['\"]|(?P<u>[A-Za-z][\w]*(?:-[A-Za-z][\w]*)+|[A-Z][A-Za-z]+))"
+    r"\s+header\s+(?:value\s+)?(?:(?:must|should|shall)\s+(?:be\s+)?)?"
+    r"(?P<verb>matching|matches|match|containing|equal\s+to|equals?|is|set\s+to|of|"
+    r"with\s+(?:a\s+|the\s+)?value(?:\s+of)?)\s+['\"](?P<v>[^'\"]+)['\"]",
+    re.IGNORECASE,
+)
+
+
+def header_value_rule(rule: str) -> Optional[Dict[str, str]]:
+    """{"name", "mode", "value"} for a header rule with a value to compare:
+    "matching"/"containing" → "contains" (case ignored), "equal to"/
+    "equals"/"is"/"set to"/"of" → "exact". None otherwise."""
+    match = _HEADER_VALUE_RE.search(str(rule))
+    if not match:
+        return None
+    verb = match.group("verb").lower()
+    mode = "contains" if verb.startswith(("match", "contain")) else "exact"
+    return {"name": match.group("q") or match.group("u"), "mode": mode, "value": match.group("v")}
+
+
+def header_value_matches(name: str, actual: Any, rule: Dict[str, str]) -> bool:
+    """Case is ignored; for Content-Type the "; charset=…" part is ignored
+    unless the rule names it."""
+    got = str(actual).strip()
+    want = rule["value"].strip()
+    if str(name).lower() == "content-type" and ";" not in want:
+        got = got.split(";", 1)[0].strip()
+    if rule["mode"] == "contains":
+        return want.lower() in got.lower()
+    return re.sub(r"\s+", "", got).lower() == re.sub(r"\s+", "", want).lower()
+
+
+# --- a rule that is only a field path: "args.age_not_present" ---------------------
+
+_PATH_ONLY_RE = re.compile(r"^\s*(?P<p>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\.?\s*$")
+_ABSENT_SUFFIX_RE = re.compile(r"_(?:not_present|absent|missing|not_exists|should_not_exist)$", re.IGNORECASE)
+_PRESENT_SUFFIX_RE = re.compile(r"_(?:is_present|present|exists)$", re.IGNORECASE)
+
+
+def path_only_rule(rule: str) -> Optional[Dict[str, str]]:
+    """{"mode": "absent"|"present"|"bare", "path", "token"} when the whole
+    rule is a snake_case or dotted field path, else None."""
+    match = _PATH_ONLY_RE.match(str(rule))
+    if not match:
+        return None
+    token = match.group("p")
+    if "_" not in token and "." not in token:
+        return None
+    for mode, pattern in (("absent", _ABSENT_SUFFIX_RE), ("present", _PRESENT_SUFFIX_RE)):
+        if pattern.search(token):
+            return {"mode": mode, "path": pattern.sub("", token), "token": token}
+    return {"mode": "bare", "path": token, "token": token}
+
+
+def bare_path_reason(path: str) -> str:
+    return (f'"{path}" looks like a field name, but it isn\'t in the reply and the rule says '
+            "nothing else, so it needs a manual look.")
+
+
+# --- "when present" ------------------------------------------------------------------
+
+# "args.age must be a numeric string when present": the check applies only
+# when the field is there.
+_WHEN_PRESENT_RE = re.compile(
+    r"\s*,?\s*\b(?:when|if)\s+(?:it\s+is\s+|it's\s+)?(?:present|provided|set|given|included)\b",
+    re.IGNORECASE,
+)
+
+
+def split_when_present(rule: str) -> Tuple[str, bool]:
+    """(rule without "when present", True) or (rule, False)."""
+    text = str(rule)
+    stripped = _WHEN_PRESENT_RE.sub("", text, count=1)
+    return (stripped, True) if stripped != text else (text, False)
+
+
+def when_present_reason(field: str) -> str:
+    return (f"Only applies when field '{field}' is present, and it isn't in this reply, "
+            "so it wasn't checked.")
+
+
+_NUMERIC_STRING_RE = re.compile(r"\bnumeric\s+string\b", re.IGNORECASE)
+_NUMERIC_TEXT_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+
+
+def rule_wants_numeric_string(rule: str) -> bool:
+    return bool(_NUMERIC_STRING_RE.search(str(rule)))
+
+
+def is_numeric_string(value: Any) -> bool:
+    return isinstance(value, str) and bool(_NUMERIC_TEXT_RE.match(value.strip()))
+
+
 # --- "each item contains integer id, string name, ..." ---------------------------
 
 _TYPE_ALIASES = {
@@ -1629,16 +1750,19 @@ _TYPE_NAME = r"(?:integer|int|number|string|str|boolean|bool|array|list|object)"
 _PAIR_FIELD = r"['\"]?(?P<{n}>[A-Za-z_]\w*)['\"]?"
 _PAIR_PATTERNS = (
     # integer id / an integer 'id' / string name (valid email)
-    re.compile(r"^(?:an?\s+)?(?P<t>" + _TYPE_NAME + r")\s+(?:field\s+)?" + _PAIR_FIELD.format(n="f")
-               + r"(?:\s*\((?P<x>[^)]*)\))?$", re.IGNORECASE),
+    re.compile(r"^(?:an?\s+)?(?P<ne>non-?empty\s+)?(?P<t>" + _TYPE_NAME + r")\s+(?:field\s+)?"
+               + _PAIR_FIELD.format(n="f") + r"(?:\s*\((?P<x>[^)]*)\))?$", re.IGNORECASE),
     # id (integer) / email (valid email)
     re.compile(r"^" + _PAIR_FIELD.format(n="f") + r"\s*\((?P<x>[^)]*)\)$", re.IGNORECASE),
     # id: integer / id of type integer / id as an integer
     re.compile(r"^" + _PAIR_FIELD.format(n="f") + r"\s*(?::|\s+of\s+type|\s+as\s+an?)\s*(?P<t>"
                + _TYPE_NAME + r")$", re.IGNORECASE),
 )
+# The list runs to the end of its sentence; anything after is left over.
+# "exactly"/"only" are not checked here, so they stay left over too.
 _PAIR_LIST_RE = re.compile(
-    r"^\s+(?:has|have|contains?|includes?|with)\s+(?:the\s+)?(?:(?:fields?|keys?)\s*:?\s*)?(?P<list>.+?)\s*\.?\s*$",
+    r"^\s+(?:has|have|contains?|includes?|with)\s+(?:(?:exactly|only)\s+)?(?:the\s+)?"
+    r"(?:following\s+)?(?:(?:fields?|keys?|properties)\s*:?\s*)?(?P<list>[^;]+?)(?:\.\s|\.?\s*$)",
     re.IGNORECASE,
 )
 _PAIR_SPLIT_RE = re.compile(r"\s*,\s*(?:and\s+)?|\s+and\s+", re.IGNORECASE)
@@ -1669,8 +1793,13 @@ def each_type_pairs(rule: str) -> Optional[List[Dict[str, Any]]]:
             return None
         groups = found.groupdict()
         type_word = groups.get("t")
+        non_empty = bool(groups.get("ne"))
         aside = (groups.get("x") or "").strip()
         fmt = None
+        aside_ne = re.match(r"^non-?empty\s+(.+)$", aside, re.IGNORECASE)
+        if aside_ne:
+            # "title (non-empty string)"
+            non_empty, aside = True, aside_ne.group(1).strip()
         if aside:
             if aside.lower() in _TYPE_ALIASES and not type_word:
                 type_word = aside
@@ -1682,7 +1811,7 @@ def each_type_pairs(rule: str) -> Optional[List[Dict[str, Any]]]:
             return None
         pairs.append({"field": found.group("f"),
                       "type": _TYPE_ALIASES[type_word.lower()] if type_word else None,
-                      "format": fmt})
+                      "format": fmt, "non_empty": non_empty})
     return pairs if len(pairs) >= 2 else None
 
 
@@ -1799,8 +1928,12 @@ _KIND_WORDS = {
     "each": {"each", "every", "all", "item", "items", "object", "objects", "entry",
              "entries", "element", "elements", "record", "records", "list", "array", "where"},
     "type_pairs": {"int", "str", "bool", "list", "valid", "email", "e-mail", "url", "uri",
-                   "uuid", "date", "datetime", "timestamp", "format"},
+                   "uuid", "date", "datetime", "timestamp", "format", "non-empty", "nonempty"},
     "request_url": {"request", "requested", "sent", "actual", "original", "url", "uri"},
+    "header_value": {"header", "matching", "matches", "match", "containing", "equal", "equals",
+                     "to", "is", "set", "of", "with", "value"},
+    "numeric_string": {"numeric", "string"},
+    "path_only": set(),
     "header": {"header", "headers"},
     "request_ref": {"path", "query", "supplied", "provided", "passed", "sent", "used",
                     "specified", "url", "route", "id", "numeric", "number", "same",
@@ -1871,6 +2004,10 @@ def rule_kinds(rule: str) -> set:
         kinds |= {"type_pairs", "each", "type"}
     if request_url_rule(text):
         kinds.add("request_url")
+    if header_value_rule(text):
+        kinds.add("header_value")
+    if rule_wants_numeric_string(text):
+        kinds.add("numeric_string")
     if format_rule(text, ("string", "number", "integer", "boolean", "array", "object")):
         kinds.add("format")
     low = text.lower()
@@ -1887,7 +2024,11 @@ def leftover_text(rule: str, names: List[str], checked: Optional[str] = None) ->
     was checked (field words then don't count as used) or "field" when a
     field was checked (status words then don't count)."""
     text = str(rule)
-    blanks = [(m.start(), m.end()) for m in _QUOTED_RE.finditer(text)]
+    # A quoted name or value counts as used only when the check used it
+    # ("matching 'application/json'" that was never compared is left over).
+    used_quotes = {str(n).strip().lower() for n in names if n is not None}
+    blanks = [(m.start(), m.end()) for m in _QUOTED_RE.finditer(text)
+              if m.group(1).strip().lower() in used_quotes]
     blanks += [(m.start(), m.end()) for m in _URL_RE.finditer(text)]
     blanks += [(m.start(), m.end()) for m in _PATH_LIKE_RE.finditer(text)]
     blanks += [(m.start(), m.end()) for m in _REASON_RE.finditer(text)]

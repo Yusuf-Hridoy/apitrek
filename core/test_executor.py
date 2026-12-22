@@ -22,6 +22,15 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from core.assertion_rules import (
+    bare_path_reason,
+    each_named_field,
+    header_value_matches,
+    header_value_rule,
+    is_numeric_string,
+    path_only_rule,
+    rule_wants_numeric_string,
+    split_when_present,
+    when_present_reason,
     late_condition_reason,
     REQUEST_URL_REASON,
     _conditional_reason,
@@ -161,7 +170,8 @@ def _needs_load_tool(test_case: Dict[str, Any], expected_codes: List[int]) -> bo
 _MISBEHAVE_WORDS_RE = re.compile(
     r"\b(?:malformed|invalid|corrupted|truncated|partial)\s+(?:json\s+)?response|"
     r"\bupstream\s+failure|\bdependency\s+down|\bserver\s+error\s+simulation|"
-    r"\bmock(?:ed)?\s+server|\bmocked\s+response|"
+    r"\bmock(?:ed)?\s+server|\bmocked\s+response|\bsimulated\s+5(?:xx|\d\d)\b|"
+    r"\bforce[sd]?\s+(?:an?\s+)?(?:\w+\s+){0,2}?(?:5xx|5\d\d)\b|\bvia\s+a\s+proxy\b|"
     r"\bsimulat(?:e|es|ed|ing)\b(?:\W+\w+){0,3}?\W+(?:server|outage|failure|5\d\d|error)\b",
     re.IGNORECASE,
 )
@@ -204,13 +214,47 @@ def _scenario_reason(test_case: Dict[str, Any], expected_codes: List[int]) -> Op
     if test_case.get("rule"):
         return None
     card_text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
-    if _ALWAYS_LOAD_WORDS_RE.search(card_text):
+    load_words = [m.group(0).lower() for m in _ALWAYS_LOAD_WORDS_RE.finditer(card_text)]
+    if load_words:
+        # "Retry after simulated 5xx": a retry of a forced server error needs
+        # a mock server, not a load tool. Burst, concurrent and timeout
+        # cards keep the load message.
+        retry_only = all(word.startswith("retr") for word in load_words)
+        if retry_only and _MISBEHAVE_WORDS_RE.search(card_text):
+            return MISBEHAVING_SERVER_REASON
         return LOAD_TEST_REASON
     if _needs_misbehaving_server(test_case, expected_codes):
         return MISBEHAVING_SERVER_REASON
     if _needs_load_tool(test_case, expected_codes):
         return LOAD_TEST_REASON
     return None
+
+
+# "%" not followed by two hex digits.
+_BROKEN_PERCENT_RE = re.compile(r"%(?![0-9A-Fa-f]{2})(.{0,2})")
+
+
+def prepared_url(method: str, url: str) -> str:
+    """The URL the HTTP client sends (after its own quoting), or ``url``."""
+    try:
+        return requests.Request(method or "GET", url).prepare().url or url
+    except Exception:
+        return url
+
+
+def encoding_fixed_reason(url: str, sent_url: str) -> Optional[str]:
+    """Why a card can't be judged when the client re-quoted a broken "%"
+    escape before sending: the API never saw the malformed URL."""
+    if sent_url == url:
+        return None
+    broken = _BROKEN_PERCENT_RE.search(str(url))
+    if not broken:
+        return None
+    bad = "%" + broken.group(1)
+    return (
+        f"The HTTP client fixed the broken encoding ({bad} → %25{broken.group(1)}) before "
+        "sending, so the API never saw the malformed URL."
+    )
 
 
 def card_skip_reason(
@@ -228,10 +272,13 @@ def card_skip_reason(
     reason = _scenario_reason(test_case, codes)
     if reason:
         return reason
-    url, _method, req_headers, req_body, _notes, _creds = _build_request(
+    url, req_method, req_headers, req_body, _notes, _creds = _build_request(
         test_case, endpoint, method, None, None)
     if dropped_credential_headers(test_case, req_headers):
         return OWN_LOGIN_REASON
+    fixed = encoding_fixed_reason(url, prepared_url(req_method, url))
+    if fixed:
+        return fixed
     return _unmet_condition_reason(test_case, codes, url, req_headers, req_body, sample_etag)
 
 
@@ -433,9 +480,11 @@ def _check_whole_part(
     """Check one part, then make sure the check covered the whole part: a
     pass or fail with meaningful words left over becomes Needs review."""
     names: List[str] = []
+    # "… when present": checked only when the field is there.
+    rule, when_present = split_when_present(rule)
     ok, detail, verifiable = _check_rule_part(
         rule, response_data, status_code, response_headers,
-        assertion_card, conditional, request_url, names,
+        assertion_card, conditional, request_url, names, when_present,
     )
     if not verifiable:
         return ok, detail, verifiable
@@ -473,6 +522,7 @@ def _check_rule_part(
     conditional: bool,
     request_url: Optional[str] = None,
     names: Optional[List[str]] = None,
+    when_present: bool = False,
 ) -> Tuple[bool, str, bool]:
     """Check one part of a rule: a status expectation or one field.
 
@@ -506,6 +556,18 @@ def _check_rule_part(
             return False, ERROR_CODE_ON_CARD_REASON.format(codes=codes_text(codes)), False
         joined = codes_text(codes)
         return status_matches(status_code, codes), f"Expected HTTP {joined}, got {status_code}", True
+
+    # "args.age_not_present": the whole rule is a field path.
+    path_rule = path_only_rule(rule)
+    if path_rule is not None:
+        names.extend([path_rule["token"], path_rule["path"]])
+        return _check_path_only(response_data, path_rule)
+
+    # "'Content-Type' header matching 'application/json'": the value is compared.
+    header_rule = header_value_rule(rule)
+    if header_rule is not None:
+        names.extend([header_rule["name"], header_rule["value"]])
+        return _check_header_value(response_headers, header_rule)
 
     # "Response is a JSON array": the shape of the whole body.
     shape = json_shape_rule(rule)
@@ -578,8 +640,11 @@ def _check_rule_part(
         # "On 401, a WWW-Authenticate header must be present"
         target = unquoted_named_target(rule)
     if target is None and each_phrase:
-        # "each item contains integer id"
-        target = each_item_field(rule)
+        # "each item contains integer id", "the userId value must …"
+        target = each_item_field(rule) or each_named_field(rule)
+    if target is None and "header" in lowered:
+        # "Response must include an ETag header"
+        target = unquoted_named_target(rule)
     if target is None:
         return False, "Rule not mechanically verifiable — manual review recommended", False
     names.extend([target, expected_value, contains_value])
@@ -686,6 +751,8 @@ def _check_rule_part(
                 ), False
             return _check_number(f"field '{target}'", value, number,
                                  redact or _is_sensitive_body_key(str(target).split(".")[-1]))
+        if not found and when_present:
+            return False, when_present_reason(target), False
         if not found:
             checks_value = rule_checks_value(rule, expected_value) or contains_value is not None
             if checks_value and not rule_requires_non_empty(rule):
@@ -729,6 +796,11 @@ def _check_rule_part(
             if is_empty_value(value):
                 return False, f"field '{target}' is empty", True
             detail += ", not empty"
+        # "a numeric string": text that is a number ("30"), not a number.
+        if rule_wants_numeric_string(rule):
+            if is_numeric_string(value):
+                return True, f"field '{target}' is a numeric string", True
+            return False, f"field '{target}' is not a numeric string", True
         # "without control characters": no \x00-\x1f or \x7f in the string.
         if rule_forbids_control_chars(rule) and isinstance(value, str):
             if has_control_char(value):
@@ -810,6 +882,11 @@ def _check_rule_part(
             else:
                 found, value = True, item
             ok, detail, verifiable = _check_field(found, value)
+            if verifiable and not ok and request_ref and found:
+                return False, (
+                    f"item {i}: field '{label}' is {_value_repr(value)}, {request_ref} value is "
+                    f"{_value_repr(expected_value)}"
+                ), True
             if verifiable and not ok:
                 if found and expected_value is not None and not values_equal(value, expected_value):
                     return False, (
@@ -822,6 +899,9 @@ def _check_rule_part(
                 first_detail = detail
         if unverified:
             return False, unverified, False
+        if request_ref:
+            return True, (f"all {len(items)} items: field '{label}' equals the {request_ref} "
+                          f"value {_value_repr(expected_value)}"), True
         return True, f"all {len(items)} items: {first_detail}", True
 
     if rule_applies_to_each_item(rule) and not wants_absent:
@@ -918,6 +998,45 @@ def _looks_like_http_date(text: str) -> bool:
         return False
 
 
+def _check_path_only(data: Any, path_rule: Dict[str, str]) -> Tuple[bool, str, bool]:
+    """A rule that is only a field path: "_not_present"/"_absent" endings mean
+    absent, "_present"/"_exists" present; a bare path not in the reply is
+    Needs review."""
+    path, mode = path_rule["path"], path_rule["mode"]
+    if mode == "absent":
+        if "." not in path:
+            where = find_key_path(data, path)
+        else:
+            where = path if resolve_field_path(data, path)[0] else None
+        if where is None:
+            return True, f"field '{path}' absent", True
+        return False, f"field '{path}' is present at {where} but must not be", True
+    found, _value = resolve_field_path(data, path)
+    if found:
+        return True, f"field '{path}' present", True
+    if mode == "present":
+        return False, f"field '{path}' MISSING", True
+    return False, bare_path_reason(path), False
+
+
+def _check_header_value(response_headers: Any, rule: Dict[str, str]) -> Tuple[bool, str, bool]:
+    """A header compared with a value; a credential header's value is never shown."""
+    name = rule["name"]
+    try:
+        header_map = {str(k).lower(): v for k, v in (response_headers or {}).items()}
+    except Exception:
+        return False, "The reply headers couldn't be read, so the header wasn't checked.", False
+    if name.lower() not in header_map:
+        return False, f"header '{name}' MISSING", True
+    actual = header_map[name.lower()]
+    if header_value_matches(name, actual, rule):
+        verb = "matches" if rule["mode"] == "contains" else "is"
+        return True, f"header '{name}' {verb} {rule['value']!r}", True
+    if _is_sensitive_header(name):
+        return False, f"header '{name}' doesn't match {rule['value']!r}", True
+    return False, f"header '{name}' is {str(actual)!r}, expected {rule['value']!r}", True
+
+
 def _check_type_pairs(data: Any, rule: str, pairs: List[Dict[str, Any]]) -> Tuple[bool, str, bool]:
     located = _find_list(data, "")
     list_name = each_list_name(rule)
@@ -936,6 +1055,8 @@ def _check_type_pairs(data: Any, rule: str, pairs: List[Dict[str, Any]]) -> Tupl
             if not isinstance(item, dict) or field not in item:
                 return False, f"item {i}: field '{field}' MISSING", True
             value = item[field]
+            if pair.get("non_empty") and is_empty_value(value):
+                return False, f"item {i}: field '{field}' is empty", True
             if pair["type"] and not _type_matches(value, pair["type"]):
                 kind = "null" if value is None else type(value).__name__
                 return False, f"item {i}: {field} is {kind}, expected {pair['type']}", True
@@ -943,7 +1064,8 @@ def _check_type_pairs(data: Any, rule: str, pairs: List[Dict[str, Any]]) -> Tupl
             if fmt and not (isinstance(value, str) and fmt["pattern"].match(value)):
                 return False, f"item {i}: {field} is not a valid {fmt['name']}", True
     listed = ", ".join(
-        f"{p['field']} {p['type'] or 'valid ' + p['format']['name']}" for p in pairs)
+        f"{p['field']} {'non-empty ' if p.get('non_empty') else ''}"
+        f"{p['type'] or 'valid ' + p['format']['name']}" for p in pairs)
     return True, f"all {len(items)} items: {listed}", True
 
 
@@ -1313,13 +1435,18 @@ def execute_test_case(
          test_credentials) = _build_request(
             test_case, endpoint, method, headers, body
         )
+        # The URL the HTTP client really puts on the wire (it re-quotes a
+        # broken "%ZZ" as "%25ZZ"): shown as sent, and used by the rules.
+        sent_url = prepared_url(req_method, url)
         assertion_results.append({
             "kind": "info",
             "assertion": "Request sent",
             "detail": _describe_request(
-                req_method, url, req_headers, req_body, test_credentials
+                req_method, sent_url, req_headers, req_body, test_credentials
             ),
         })
+        if unjudged_reason is None:
+            unjudged_reason = encoding_fixed_reason(url, sent_url)
         if unjudged_reason is None and dropped_credential_headers(test_case, req_headers):
             # The test is about its own token; judging the request without
             # it would judge a different test.
@@ -1383,7 +1510,7 @@ def execute_test_case(
         for rule in expected.get("validation_rules") or []:
             ok, detail, verifiable = _run_assertion_rule(
                 rule, response_data, actual_status, response_headers=response.headers,
-                request_url=url,
+                request_url=sent_url,
             )
             assertion_results.append({
                 "assertion": rule, "passed": ok, "detail": detail, "verifiable": verifiable,
@@ -1400,7 +1527,7 @@ def execute_test_case(
                 ok, detail, verifiable = _run_assertion_rule(
                     test_case["rule"], response_data, actual_status,
                     response_headers=response.headers, assertion_card=True,
-                    request_url=url,
+                    request_url=sent_url,
                 )
             assertion_results.append({
                 "assertion": test_case["rule"], "passed": ok, "detail": detail,

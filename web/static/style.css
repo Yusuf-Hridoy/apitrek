@@ -1398,6 +1398,12 @@ button.stab-tag:focus-visible { outline: 2px solid var(--interactive); outline-o
 }
 .ground-evidence.is-neutral { background: var(--neutral-subtle); }
 
+/* "based on real reply" beside a NEEDS REVIEW status: grey, not green. */
+.ground-badge.ground-muted {
+    color: var(--text-secondary);
+    background: var(--neutral-subtle);
+}
+
 .ground-legend {
     font-size: 12px;
     color: var(--text-secondary);
@@ -1423,6 +1429,10 @@ button.stab-tag:focus-visible { outline: 2px solid var(--interactive); outline-o
 
 .degraded-banner strong {
     font-weight: 600;
+}
+
+.degraded-banner .warning-line {
+    margin: 0;
 }
 
 .finding-detail-row td {

@@ -22,6 +22,13 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.assertion_rules import (
+    bare_path_reason,
+    each_named_field,
+    header_value_rule,
+    path_only_rule,
+    rule_wants_numeric_string,
+    split_when_present,
+    when_present_reason,
     late_condition_reason,
     AMBIGUOUS_COMPOUND_REASON,
     EMPTY_LIST_REASON,
@@ -105,7 +112,7 @@ def plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str] = None
     if stability and stability.get("ran") and "parts" in plan:
         for part in plan["parts"]:
             spec = part.get("spec")
-            if spec and _is_flaky_path(spec["target"], stability):
+            if spec and not spec.get("optional") and _is_flaky_path(spec["target"], stability):
                 spec["optional"] = True
     return plan
 
@@ -157,7 +164,8 @@ def _plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str]) -> D
 def _plan_part(rule: str, assertion_card: bool, conditional: bool,
                request_url: Optional[str]) -> Dict[str, Any]:
     names: List[Any] = []
-    part = _plan_check(rule, assertion_card, conditional, request_url, names)
+    rule, when_present = split_when_present(rule)
+    part = _plan_check(rule, assertion_card, conditional, request_url, names, when_present)
     if part["kind"] == "skip":
         return part
     late = late_condition_reason(rule)
@@ -170,8 +178,18 @@ def _plan_part(rule: str, assertion_card: bool, conditional: bool,
     return part
 
 
+def _bare_spec(target: str, absent: bool = False, optional: Any = None) -> Dict[str, Any]:
+    """A plain presence (or absence) check on a field."""
+    return {"target": target, "absent": absent, "count": None, "number": None,
+            "contains": None, "expected": None, "request_ref": None, "typed": None,
+            "checks_value": False, "non_empty": False, "control": False,
+            "negates_value": False, "format": None, "signed": None, "type_word": None,
+            "schema_word": False, "numeric_string": False, "optional": optional}
+
+
 def _plan_check(rule: str, assertion_card: bool, conditional: bool,
-                request_url: Optional[str], names: List[Any]) -> Dict[str, Any]:
+                request_url: Optional[str], names: List[Any],
+                when_present: bool = False) -> Dict[str, Any]:
     """One check, in the order of ``core.test_executor._check_rule_part``."""
     each_phrase = _EACH_RE.search(rule)
     lowered = (rule[: each_phrase.start()] + " " + rule[each_phrase.end():]).lower() \
@@ -187,6 +205,21 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
             return _skip(ERROR_CODE_ON_CARD_REASON.format(codes=codes_text(codes)))
         return {"kind": "status", "codes": codes, "negated": False}
 
+    path_rule = path_only_rule(rule)
+    if path_rule is not None:
+        names.extend([path_rule["token"], path_rule["path"]])
+        path = path_rule["path"]
+        if path_rule["mode"] == "absent":
+            if "." not in path:
+                return {"kind": "absent_deep", "key": path, "target": path}
+            return {"kind": "field", "spec": _bare_spec(path, absent=True)}
+        optional = bare_path_reason(path) if path_rule["mode"] == "bare" else None
+        return {"kind": "field", "spec": _bare_spec(path, optional=optional)}
+    header_rule = header_value_rule(rule)
+    if header_rule is not None:
+        names.extend([header_rule["name"], header_rule["value"]])
+        return {"kind": "header_value", **header_rule}
+
     shape = json_shape_rule(rule)
     if shape is not None:
         return {"kind": "shape", "shape": shape}
@@ -198,7 +231,7 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
     if pairs is not None:
         names.extend(p["field"] for p in pairs)
         return {"kind": "type_pairs", "list_name": each_list_name(rule), "pairs": [
-            {"field": p["field"], "type": p["type"],
+            {"field": p["field"], "type": p["type"], "non_empty": p.get("non_empty", False),
              "format": p["format"]["name"] if p["format"] else None,
              "pattern": p["format"]["pattern"].pattern if p["format"] else None}
             for p in pairs]}
@@ -236,7 +269,9 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
     if target is None and conditional:
         target = unquoted_named_target(rule)
     if target is None and each_phrase:
-        target = each_item_field(rule)
+        target = each_item_field(rule) or each_named_field(rule)
+    if target is None and "header" in lowered:
+        target = unquoted_named_target(rule)
     if target is None:
         return _skip(NOT_VERIFIABLE_REASON)
     names.extend([target, expected_value, contains_value])
@@ -274,6 +309,8 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
                                          else "positive"),
         "type_word": next((w for w in _TYPE_ORDER if w in lowered), None),
         "schema_word": segments[0].lower() in SCHEMA_WORDS,
+        "numeric_string": rule_wants_numeric_string(rule),
+        "optional": when_present_reason(target) if when_present else None,
     }
 
     if segments == ["headers"]:
@@ -450,6 +487,21 @@ def _compare(value, op, n):
             ">": value > n, "<": value < n}[op]
 
 
+def _empty(value):
+    return (value is None or (isinstance(value, str) and not value.strip())
+            or (isinstance(value, (list, dict)) and not value))
+
+
+def _header_value_ok(name, actual, mode, want):
+    """Case ignored; Content-Type's "; charset=..." ignored unless asked for."""
+    got = str(actual).strip()
+    if name.lower() == "content-type" and ";" not in want:
+        got = got.split(";", 1)[0].strip()
+    if mode == "contains":
+        return want.strip().lower() in got.lower()
+    return re.sub(r"\\s+", "", got).lower() == re.sub(r"\\s+", "", want).lower()
+
+
 def _optional(check):
     """A card's rule Apitrek can't fully check doesn't decide the card."""
     try:
@@ -528,7 +580,8 @@ def _field_body(spec: Dict[str, Any], found: str, value: str, ind: str,
         present = f"field '{t}' is present but must not be"
         return [f"{ind}assert not ({found}), {present!r}"]
     if spec.get("optional"):
-        out += [f"{ind}if not ({found}):", _skip_line(ind + "    ", STABILITY_SKIP)]
+        reason = spec["optional"] if isinstance(spec["optional"], str) else STABILITY_SKIP
+        out += [f"{ind}if not ({found}):", _skip_line(ind + "    ", reason)]
     count, number = spec["count"], spec["number"]
     if count is not None:
         needs_items = not count["negated"] and not _count_matches(0, count)
@@ -579,6 +632,9 @@ def _field_body(spec: Dict[str, Any], found: str, value: str, ind: str,
     if spec["non_empty"]:
         out.append(f"{ind}assert {value} is not None and not (isinstance({value}, str) and not "
                    f"{value}.strip()) and not (isinstance({value}, (list, dict)) and not {value})")
+    if spec.get("numeric_string"):
+        out.append(f"{ind}assert isinstance({value}, str) and re.match(r'^-?\\d+(?:\\.\\d+)?$', {value}.strip())")
+        return out
     if spec["control"]:
         out.append(f"{ind}assert not (isinstance({value}, str) and re.search(r'[\\x00-\\x1f\\x7f]', {value}))")
     if spec["negates_value"]:
@@ -637,6 +693,12 @@ def _py_part(part: Dict[str, Any], ind: str, sample: Any) -> List[str]:
         return [f"{ind}assert {'not ' if part['negated'] else ''}{cond}"]
     if kind == "shape":
         return [f"{ind}assert isinstance(data, {'list' if part['shape'] == 'array' else 'dict'})"]
+    if kind == "header_value":
+        missing = f"header '{part['name']}' MISSING"
+        return [f"{ind}present, header_value = _header(response, {part['name']!r})",
+                f"{ind}assert present, {missing!r}",
+                f"{ind}assert _header_value_ok({part['name']!r}, header_value, "
+                f"{part['mode']!r}, {part['value']!r})"]
     if kind == "content_type":
         return [f"{ind}present, content_type = _header(response, 'Content-Type')",
                 f"{ind}assert present, 'header Content-Type MISSING'",
@@ -655,6 +717,8 @@ def _py_part(part: Dict[str, Any], ind: str, sample: Any) -> List[str]:
         for pair in part["pairs"]:
             f = pair["field"]
             out.append(f"{ind}    assert isinstance(item, dict) and {f!r} in item")
+            if pair.get("non_empty"):
+                out.append(f"{ind}    assert not _empty(item[{f!r}])")
             if pair["type"]:
                 out.append(f"{ind}    assert _is_type(item[{f!r}], {pair['type']!r})")
             if pair["pattern"]:
@@ -854,7 +918,7 @@ JS_EVALUATOR = r"""var apitrek = (function () {
   function empty(v) { return v === null || v === undefined || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && !v.length) || (v && typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length); }
   function field(s, found, v, t) {
     if (s.absent) { return found ? {fail: "field '" + t + "' is present but must not be"} : {}; }
-    if (!found && s.optional) { return {skip: "missing in some calls (stability check)"}; }
+    if (!found && s.optional) { return {skip: typeof s.optional === "string" ? s.optional : "missing in some calls (stability check)"}; }
     if (s.count) {
       if (!found) { return (!s.count.negated && !countOk(0, s.count)) ? {fail: "field '" + t + "' MISSING"} : {skip: "field '" + t + "' isn't in the response"}; }
       var okKind = s.count.chars === true ? typeof v === "string" : s.count.chars === false ? Array.isArray(v) : (typeof v === "string" || Array.isArray(v));
@@ -880,6 +944,7 @@ JS_EVALUATOR = r"""var apitrek = (function () {
       return same(v, s.expected) ? {} : {fail: "field '" + t + "' value differs"};
     }
     if (s.non_empty && empty(v)) { return {fail: "field '" + t + "' is empty"}; }
+    if (s.numeric_string) { return (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim())) ? {} : {fail: "field '" + t + "' is not a numeric string"}; }
     if (s.control && typeof v === "string" && /[\x00-\x1f\x7f]/.test(v)) { return {fail: "field '" + t + "' has a control character"}; }
     if (s.negates_value) { return {skip: "what this rule rules out isn't checked"}; }
     if (s.format) {
@@ -909,6 +974,13 @@ JS_EVALUATOR = r"""var apitrek = (function () {
       case "status":
         r = statusIn(pm.response.code, p.codes);
         return (p.negated ? !r : r) ? {} : {fail: "unexpected HTTP " + pm.response.code};
+      case "header_value":
+        r = header(p.name);
+        if (!r[0]) { return {fail: "header '" + p.name + "' MISSING"}; }
+        var gotV = r[1].trim(), wantV = p.value.trim();
+        if (p.name.toLowerCase() === "content-type" && wantV.indexOf(";") < 0) { gotV = gotV.split(";")[0].trim(); }
+        var okV = p.mode === "contains" ? gotV.toLowerCase().indexOf(wantV.toLowerCase()) >= 0 : gotV.replace(/\s+/g, "").toLowerCase() === wantV.replace(/\s+/g, "").toLowerCase();
+        return okV ? {} : {fail: "header '" + p.name + "' doesn't match"};
       case "shape": return (p.shape === "array" ? Array.isArray(d) : (d && typeof d === "object" && !Array.isArray(d))) ? {} : {fail: "the response is not a JSON " + p.shape};
       case "content_type":
         r = header("Content-Type");
@@ -925,6 +997,7 @@ JS_EVALUATOR = r"""var apitrek = (function () {
           for (var j = 0; j < p.pairs.length; j++) {
             var pr = p.pairs[j];
             if (!it || typeof it !== "object" || !Object.prototype.hasOwnProperty.call(it, pr.field)) { return {fail: "item " + i + ": field '" + pr.field + "' MISSING"}; }
+            if (pr.non_empty && empty(it[pr.field])) { return {fail: "item " + i + ": field '" + pr.field + "' is empty"}; }
             if (pr.type && !isType(it[pr.field], pr.type)) { return {fail: "item " + i + ": " + pr.field + " is not " + pr.type}; }
             if (pr.pattern && !(typeof it[pr.field] === "string" && new RegExp(pr.pattern).test(it[pr.field]))) { return {fail: "item " + i + ": " + pr.field + " is not a valid " + pr.format}; }
           }

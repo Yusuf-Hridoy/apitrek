@@ -4773,5 +4773,399 @@
     "expected": "not_verifiable",
     "is_assertion_card": false,
     "note": "round 6.1 fix 2: 2b: a condition that wasn't checked is never a pass"
+  },
+  {
+    "rule": "Response must include 'Content-Type' header matching 'application/json'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {},
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 7: #1 header value compared"
+  },
+  {
+    "rule": "Response must include 'Content-Type' header matching 'application/json'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/html"
+    },
+    "body": {},
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 7: #1 live Wrong PASS: header value not compared"
+  },
+  {
+    "rule": "Response must include a Content-Type header containing 'application/json'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/html"
+    },
+    "body": {},
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 7: #1 containing"
+  },
+  {
+    "rule": "Response must include a Content-Type header containing 'application/json'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {},
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 7: #1 containing, charset ignored"
+  },
+  {
+    "rule": "Response must include 'Cache-Control' header matching 'no-cache'",
+    "status": 200,
+    "headers": {
+      "Cache-Control": "max-age=0"
+    },
+    "body": {},
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 7: #1 Cache-Control"
+  },
+  {
+    "rule": "args.age_not_present",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "name": "alice"
+      }
+    },
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "round 7: #2 live Wrong FAIL: suffix means absent"
+  },
+  {
+    "rule": "args.age_not_present",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "name": "alice",
+        "age": "30"
+      }
+    },
+    "expected": "fail",
+    "is_assertion_card": false,
+    "note": "round 7: #2 the field is there"
+  },
+  {
+    "rule": "args.age_absent",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "name": "alice"
+      }
+    },
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "round 7: #2 _absent"
+  },
+  {
+    "rule": "user.email_present",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "user": {
+        "email": "a@b.co"
+      }
+    },
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "round 7: #2 _present"
+  },
+  {
+    "rule": "foo_bar_baz",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": false,
+    "note": "round 7: #2 a bare field name not in the reply"
+  },
+  {
+    "rule": "each item contains integer userId, integer id, non‑empty string title, non‑empty string body",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1,
+        "id": 1,
+        "title": "sunt aut facere",
+        "body": "quia et suscipit"
+      },
+      {
+        "userId": 1,
+        "id": 2,
+        "title": "qui est esse",
+        "body": "est rerum tempore"
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "round 7: #5 type before name with non-empty"
+  },
+  {
+    "rule": "each item contains integer userId, integer id, non‑empty string title, non‑empty string body",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1,
+        "id": 1,
+        "title": "sunt aut facere",
+        "body": "quia et suscipit"
+      },
+      {
+        "userId": 1,
+        "id": 2,
+        "title": "",
+        "body": "est rerum tempore"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": false,
+    "note": "round 7: #5 one empty title"
+  },
+  {
+    "rule": "Response is an array; each element contains exactly the fields: userId (integer), id (integer), title (non‑empty string), body (non‑empty string). Additional fields are allowed",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1,
+        "id": 1,
+        "title": "sunt aut facere",
+        "body": "quia et suscipit"
+      },
+      {
+        "userId": 1,
+        "id": 2,
+        "title": "qui est esse",
+        "body": "est rerum tempore"
+      }
+    ],
+    "expected": "not_verifiable",
+    "is_assertion_card": false,
+    "note": "round 7: #5 contradicts itself: exactly + additional fields allowed"
+  },
+  {
+    "rule": "Response is an array; each element contains exactly the fields: userId (integer), id (integer), title (non‑empty string), body (non‑empty string). Additional fields are allowed",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1,
+        "id": 1,
+        "title": "sunt aut facere",
+        "body": "quia et suscipit"
+      },
+      {
+        "userId": 1,
+        "id": 2,
+        "title": "",
+        "body": "est rerum tempore"
+      }
+    ],
+    "expected": "not_verifiable",
+    "is_assertion_card": false,
+    "note": "round 7: #5 contradicts itself; words are left over, so even a failing check is Needs review"
+  },
+  {
+    "rule": "Response must include an ETag header",
+    "status": 200,
+    "headers": {
+      "ETag": "\"abc\""
+    },
+    "body": {},
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 7: #9 ETag"
+  },
+  {
+    "rule": "Successful response must include an ETag header for caching",
+    "status": 200,
+    "headers": {},
+    "body": {},
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 7: #9 'for caching' is a reason"
+  },
+  {
+    "rule": "For every object in the array, the userId value must equal the userId supplied in the query string.",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1,
+        "id": 1,
+        "title": "sunt aut facere",
+        "body": "quia et suscipit"
+      },
+      {
+        "userId": 1,
+        "id": 2,
+        "title": "qui est esse",
+        "body": "est rerum tempore"
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "round 7: #9 each item equals the query value",
+    "request_url": "https://jsonplaceholder.typicode.com/posts?userId=1"
+  },
+  {
+    "rule": "For every object in the array, the userId value must equal the userId supplied in the query string.",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1,
+        "id": 1,
+        "title": "sunt aut facere",
+        "body": "quia et suscipit"
+      },
+      {
+        "userId": 2,
+        "id": 2,
+        "title": "qui est esse",
+        "body": "est rerum tempore"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": false,
+    "note": "round 7: #9 one item differs from the query value",
+    "request_url": "https://jsonplaceholder.typicode.com/posts?userId=1"
+  },
+  {
+    "rule": "For every object in the array, the userId value must equal the userId supplied in the query string.",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "userId": 1,
+        "id": 1,
+        "title": "sunt aut facere",
+        "body": "quia et suscipit"
+      },
+      {
+        "userId": 1,
+        "id": 2,
+        "title": "qui est esse",
+        "body": "est rerum tempore"
+      }
+    ],
+    "expected": "not_verifiable",
+    "is_assertion_card": false,
+    "note": "round 7: #9 the sent URL has no userId",
+    "request_url": "https://jsonplaceholder.typicode.com/posts"
+  },
+  {
+    "rule": "args.age must be a numeric string when present",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "30"
+      }
+    },
+    "expected": "pass",
+    "is_assertion_card": false,
+    "note": "round 7: #9 when present + present = met"
+  },
+  {
+    "rule": "args.age must be a numeric string when present",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "thirty"
+      }
+    },
+    "expected": "fail",
+    "is_assertion_card": false,
+    "note": "round 7: #9 not numeric"
+  },
+  {
+    "rule": "args.age must be a numeric string when present",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "name": "alice"
+      }
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": false,
+    "note": "round 7: #9 absent: condition not met"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-20",
+      "category": "edge",
+      "title": "Retry after simulated 5xx server error",
+      "description": "Force a transient 502 response (e.g., via a proxy) then automatically retry; expect eventual 200",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "note": "round 7: #6 needs a mock server, not a load tool"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-21",
+      "category": "edge",
+      "title": "Burst of 100 requests; expect 429 with Retry-After",
+      "expected": {
+        "status_code": 429
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "not_verifiable",
+    "note": "round 7: #6 a real burst card keeps the load message"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-22",
+      "category": "negative",
+      "title": "Malformed percent-encoding in a query value",
+      "request": {
+        "method": "GET",
+        "endpoint": "https://httpbin.org/get?name=alice&age=%ZZ"
+      },
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "args": {
+        "age": "%ZZ",
+        "name": "alice"
+      }
+    },
+    "expected": "not_verifiable",
+    "note": "round 7: #3 live Wrong FAIL: the client sent %25ZZ, so the API never saw the malformed URL"
   }
 ]

@@ -172,6 +172,21 @@ def _compare(value, op, n):
             ">": value > n, "<": value < n}[op]
 
 
+def _empty(value):
+    return (value is None or (isinstance(value, str) and not value.strip())
+            or (isinstance(value, (list, dict)) and not value))
+
+
+def _header_value_ok(name, actual, mode, want):
+    """Case ignored; Content-Type's "; charset=..." ignored unless asked for."""
+    got = str(actual).strip()
+    if name.lower() == "content-type" and ";" not in want:
+        got = got.split(";", 1)[0].strip()
+    if mode == "contains":
+        return want.strip().lower() in got.lower()
+    return re.sub(r"\s+", "", got).lower() == re.sub(r"\s+", "", want).lower()
+
+
 def _optional(check):
     """A card's rule Apitrek can't fully check doesn't decide the card."""
     try:
