@@ -141,10 +141,25 @@ _VALUE_PUNCTUATION = ".,;:!?)\"'"
 _TRAILING_IDENTIFIER_RE = re.compile(r"([A-Za-z_]\w*)\s*$")
 
 
+# "must be exactly 12.0", "is precisely true", "strictly equal to 9.5",
+# "identical to null": the word only stresses the equality. "exactly 3 items"
+# is a count, never a value.
+_EXACTLY_RE = re.compile(
+    r"^(?:exactly|precisely|strictly(?:\s+equal\s+to)?|identical\s+to)\s+", re.IGNORECASE)
+_COUNT_UNIT_RE = re.compile(
+    r"^\S+\s+(?:items?|entries|entry|elements?|records?|objects?|keys?|fields?|properties|"
+    r"characters?|chars?|digits?|decimals?|places?)\b", re.IGNORECASE)
+
+
 def _unquoted_value_after(text: str, start: int) -> Optional[str]:
     """The word right after an equality phrase, when it is a number, a
     boolean or null — otherwise None."""
     rest = text[start:].lstrip()
+    exactly = _EXACTLY_RE.match(rest)
+    if exactly:
+        rest = rest[exactly.end():]
+        if _COUNT_UNIT_RE.match(rest):
+            return None
     if not rest:
         return None
     word = rest.split()[0].rstrip(_VALUE_PUNCTUATION)
@@ -201,7 +216,8 @@ _QUANTIFIERS = {"each", "every", "all", "any", "no", "a", "an", "one", "this", "
 # it is the expected value even when an earlier phrase ("must be an integer")
 # came first.
 _EQUAL_TO_RE = re.compile(
-    r"(?:\bequal(?:s)?\s+to\b|\bequals\b|\b(?:must|should|shall)\s+equal\b|==)\s*", re.IGNORECASE)
+    r"(?:\bequal(?:s)?\s+to\b|\bequals\b|\b(?:must|should|shall)\s+equal\b|==|\bidentical\s+to\b|"
+    r"\b(?:exactly|precisely)\b(?=\s+(?:['\"]|-?\d|true\b|false\b|null\b)))\s*", re.IGNORECASE)
 
 
 def _literal_after_equal_to(text: str) -> Optional[str]:
@@ -1709,7 +1725,8 @@ _EACH_FIELD_RE = re.compile(
     r"(?:" + _DESCRIBING + r"\s+)*"
     r"(?:(?:string|integer|number|boolean|array|object|numeric)\s+)?"
     r"(?:(?:field|key|property)\s+)?['\"]?(?P<name>[A-Za-z_]\w*)['\"]?"
-    r"(?P<tail>\s+(?:(?:equal\s+to|==|=|of|with\s+(?:a\s+)?value(?:\s+of)?)\s*)?"
+    r"(?P<tail>\s+(?:(?:exactly|precisely)\s+)?"
+    r"(?:(?:equal\s+to|==|=|of|with\s+(?:a\s+)?value(?:\s+of)?)\s*)?"
     r"(?P<value>-?\d+(?:\.\d+)?)(?![\w.%]))?",
     re.IGNORECASE,
 )
@@ -2037,7 +2054,8 @@ _KIND_WORDS = {
                                   "cannot", "can't", "won't", "ever", "returned"},
     "non_empty": {"non-empty", "nonempty", "non-blank", "empty", "blank", "not", "cannot",
                   "can't", "mustn't", "shouldn't"},
-    "equality": {"equals", "equal", "match", "matches", "same", "set", "==", "exactly"},
+    "equality": {"equals", "equal", "match", "matches", "same", "set", "==", "exactly",
+                 "precisely", "strictly", "identical"},
     "count": {"at", "least", "most", "exactly", "more", "than", "fewer", "less", "no",
               "minimum", "maximum", "items", "item", "entry", "entries", "element",
               "elements", "record", "records", "character", "characters", "char", "chars",
@@ -2102,7 +2120,7 @@ def rule_kinds(rule: str) -> set:
         kinds.add("absence")
     if rule_requires_non_empty(text):
         kinds.add("non_empty")
-    if rule_implies_equality(text):
+    if rule_implies_equality(text) or each_item_value(text) is not None:
         kinds.add("equality")
     if count_rule(text):
         kinds.add("count")

@@ -6395,5 +6395,186 @@
     },
     "expected": "pass",
     "note": "round 9: E: the login test is sent with the fixed test value and judged"
+  },
+  {
+    "rule": "'price' must be exactly 12.0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": 9.5
+    },
+    "is_assertion_card": true,
+    "expected": "fail",
+    "note": "round 9.1: exactly reads as equals; a decimal is compared"
+  },
+  {
+    "rule": "'rate' must be exactly 0.5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "rate": 0.25
+    },
+    "is_assertion_card": true,
+    "expected": "fail",
+    "note": "round 9.1: exactly reads as equals; a decimal is compared"
+  },
+  {
+    "rule": "'price' must be exactly 9.5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": 9.5
+    },
+    "is_assertion_card": true,
+    "expected": "pass",
+    "note": "round 9.1: exactly 9.5 on 9.5 is a real value match"
+  },
+  {
+    "rule": "'price' is precisely 12.0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": 9.5
+    },
+    "is_assertion_card": true,
+    "expected": "fail",
+    "note": "round 9.1: precisely reads as equals"
+  },
+  {
+    "rule": "'price' must be exactly 3",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": 9.5
+    },
+    "is_assertion_card": true,
+    "expected": "fail",
+    "note": "round 9.1: exactly 3 on 9.5 is a value mismatch"
+  },
+  {
+    "rule": "'active' must be exactly true",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "active": true
+    },
+    "is_assertion_card": true,
+    "expected": "pass",
+    "note": "round 9.1: exactly true is a value match"
+  },
+  {
+    "rule": "each item: data.price is exactly 9.5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "data": [
+        {
+          "id": 1,
+          "price": 9.5
+        },
+        {
+          "id": 2,
+          "price": 12.0
+        }
+      ]
+    },
+    "is_assertion_card": true,
+    "expected": "fail",
+    "note": "round 9.1: each item: item 1 has 12.0"
+  },
+  {
+    "rule": "each item: data.price is exactly 9.5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "data": [
+        {
+          "price": 9.5
+        },
+        {
+          "price": 9.5
+        }
+      ]
+    },
+    "is_assertion_card": true,
+    "expected": "pass",
+    "note": "round 9.1: each item: every item has 9.5"
+  },
+  {
+    "rule": "'active' must be exactly false",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "active": true
+    },
+    "is_assertion_card": true,
+    "expected": "fail",
+    "note": "round 9.1: exactly false on true"
+  },
+  {
+    "rule": "'price' must be strictly equal to 9.5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": 9.5
+    },
+    "is_assertion_card": true,
+    "expected": "pass",
+    "note": "round 9.1: strictly equal to reads as equals"
+  },
+  {
+    "rule": "'price' must be identical to 12.0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": 9.5
+    },
+    "is_assertion_card": true,
+    "expected": "fail",
+    "note": "round 9.1: identical to reads as equals"
+  },
+  {
+    "rule": "'price' must be exactly 12.0",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": "twelve"
+    },
+    "is_assertion_card": true,
+    "expected": "fail",
+    "note": "round 9.1: a decimal value against a string"
+  },
+  {
+    "rule": "'price' must be at most 9.5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": 9.5
+    },
+    "is_assertion_card": true,
+    "expected": "pass",
+    "note": "round 9.1: a decimal limit, equal value"
+  },
+  {
+    "rule": "'price' must be at least 10.5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": 9.5
+    },
+    "is_assertion_card": true,
+    "expected": "fail",
+    "note": "round 9.1: a decimal limit, lower value"
+  },
+  {
+    "rule": "'price' must be exactly -1.5",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "price": -1.5
+    },
+    "is_assertion_card": true,
+    "expected": "pass",
+    "note": "round 9.1: a negative decimal is compared"
   }
 ]

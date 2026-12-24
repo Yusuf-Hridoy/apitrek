@@ -245,6 +245,68 @@ def test_number_limits():
     tally.finish()
 
 
+# --- 3b. decimal numbers and exact booleans (round 9.1) ------------------------------------
+
+DECIMAL_FIELDS = {  # name: (good value, another value, a lower limit, a higher limit)
+    "price": (9.5, 12.0, 4.75, 10.5), "rate": (0.25, 0.5, 0.125, 0.75),
+}
+DECIMAL_EQUALS = ["must equal {v}", "must be equal to {v}", "must be exactly {v}", "is exactly {v}",
+                  "should be {v} exactly", "is precisely {v}", "must be strictly equal to {v}",
+                  "must be identical to {v}", "== {v}"]
+DECIMAL_TEMPLATES = ["'{f}' {p}", "field '{f}' {p}", "the {f} field {p}"]
+DECIMAL_EACH = ["each item has {f} {v}", "each item has {f} exactly {v}",
+                "each item: data.{f} is exactly {v}"]
+BOOLEAN_EQUALS = ["must be exactly {v}", "is exactly {v}", "should be {v} exactly",
+                  "must be strictly equal to {v}", "must be identical to {v}", "is precisely {v}"]
+WRONG_TYPE = "abc"
+
+
+def test_decimal_numbers():
+    tally = Tally("decimal numbers")
+
+    def wrap(field, value, as_list, good):
+        if not as_list:
+            return {field: value}
+        return [{field: good}, {field: value}, {field: good}]
+
+    for field, (good, other, low, high) in DECIMAL_FIELDS.items():
+        for template, as_list in itertools.product(DECIMAL_TEMPLATES, (False, True)):
+            for phrase in DECIMAL_EQUALS:
+                rule = template.format(f=field, p=phrase.format(v=good))
+                tally.rules += 1
+                tally.good(rule, verdict(rule, wrap(field, good, as_list, good)))
+                tally.bad(rule, verdict(rule, wrap(field, other, as_list, good)), "value")
+                tally.bad(rule, verdict(rule, wrap(field, WRONG_TYPE, as_list, good)), "type")
+                tally.bad(rule, verdict(rule, wrap(field, True, as_list, good)), "type")
+            limits = {f"at most {high}": ([good, high], [high + 1]),
+                      f"at least {low}": ([good, low], [low / 2]),
+                      f"between {low} and {high}": ([low, good, high], [low / 2, high + 1])}
+            for limit, (inside, outside) in limits.items():
+                rule = template.format(f=field, p="must be " + limit)
+                tally.rules += 1
+                for value in inside:
+                    tally.good(rule, verdict(rule, wrap(field, value, as_list, good)))
+                for value in outside:
+                    tally.bad(rule, verdict(rule, wrap(field, value, as_list, good)), "outside")
+                tally.bad(rule, verdict(rule, wrap(field, WRONG_TYPE, as_list, good)), "type")
+        for form in DECIMAL_EACH:
+            rule = form.format(f=field, v=good)
+            nest = (lambda v: {"data": [{field: good}, {field: v}]}) if "data." in form \
+                else (lambda v: [{field: good}, {field: v}])
+            tally.rules += 1
+            tally.good(rule, verdict(rule, nest(good)))
+            tally.bad(rule, verdict(rule, nest(other)), "value")
+            tally.bad(rule, verdict(rule, nest(WRONG_TYPE)), "type")
+    for value, template in itertools.product((True, False), DECIMAL_TEMPLATES):
+        for phrase in BOOLEAN_EQUALS:
+            rule = template.format(f="active", p=phrase.format(v=str(value).lower()))
+            tally.rules += 1
+            tally.good(rule, verdict(rule, {"active": value}))
+            tally.bad(rule, verdict(rule, {"active": not value}), "value")
+            tally.bad(rule, verdict(rule, {"active": "yes"}), "type")
+    tally.finish()
+
+
 # --- 4. absence ------------------------------------------------------------------------------
 
 ABSENCE_FORMS = ["Response must not contain '{f}'", "Response must not expose '{f}'",

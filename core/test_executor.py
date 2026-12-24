@@ -449,7 +449,9 @@ def _run_assertion_rule(
 #       PASSED rule counts only if its check shows in the result line;
 #   G3  a FAILED "field 'X' MISSING" must name a field the rule really names.
 
-_GUARD_NUM_RE = re.compile(r"(?<![\w.\-/])(\d+)(?![\w.\-/])")
+# A whole, decimal or negative number. "1.2.3", "10.0.0.1" (two or more dots)
+# and "userId2" never match.
+_GUARD_NUM_RE = re.compile(r"(?<![\w.\-/])(-?\d+(?:\.\d+)?)(?![\w\-/]|\.\d)")
 # "RFC 5322", "ISO 8601", "UTF-8", "HTTP/2", "v1", "SHA 256": part of a name.
 _GUARD_NAME_PREFIX_RE = re.compile(
     r"\b(?:rfc|iso|utf|http|v|base|sha|md|ipv|oauth|tls|ssl|h)[\s\-]*$", re.IGNORECASE)
@@ -500,13 +502,22 @@ def guard_mutations(rule: str):
     for match in _GUARD_NUM_RE.finditer(scan):
         if _GUARD_NAME_PREFIX_RE.search(scan[: match.start()]):
             continue
-        n = int(match.group(1))
-        alternatives = {n + 7919, 0, 2 if n == 1 else 1}
-        if 100 <= n <= 599:
-            alternatives.add(419 if n == 418 else 418)
-        alternatives.discard(n)
-        yield match.group(1), [text[: match.start()] + str(a) + text[match.end():]
-                               for a in sorted(alternatives)]
+        word = match.group(1)
+        if "." in word:
+            # A decimal stays a decimal: 12.0 -> 7931.0, 0.0, 13.0.
+            places = len(word.split(".")[1])
+            n = float(word)
+            alternatives = {f"{a:.{places}f}" for a in (n + 7919, 0, n + 1)}
+            alternatives.discard(word)
+        else:
+            n = int(word)
+            numbers = {n + 7919, 0, 2 if n == 1 else 1}
+            if 100 <= n <= 599:
+                numbers.add(419 if n == 418 else 418)
+            numbers.discard(n)
+            alternatives = {str(a) for a in numbers}
+        yield word, [text[: match.start()] + a + text[match.end():]
+                     for a in sorted(alternatives, key=float)]
     for match in _GUARD_TYPE_RE.finditer(scan):
         word = match.group(1)
         yield word, [text[: match.start()] + _GUARD_TYPE_SWAP[word.lower()] + text[match.end():]]
