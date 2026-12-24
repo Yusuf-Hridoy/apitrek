@@ -12,7 +12,12 @@ from core.assertion_rules import (
     borrowed_value_reason,
     case_has_nothing_to_check,
 )
-from core.test_executor import MISBEHAVING_SERVER_REASON, card_skip_reason, expects_only_5xx
+from core.test_executor import (
+    MISBEHAVING_SERVER_REASON,
+    card_skip_reason,
+    expects_only_5xx,
+    export_request_headers,
+)
 from exports.rule_translator import plan_rule, postman_lines
 
 
@@ -130,7 +135,8 @@ def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method
     # Each case sends the request its scenario describes: per-case endpoint,
     # headers, and body from the LLM's request object; baseline only as fallback.
     endpoint = request_info.get("endpoint") or default_endpoint
-    request_headers = request_info.get("headers")
+    # A login test sends the fixed test value; never the AI's token.
+    request_headers = export_request_headers(case)
     request_body = request_info.get("body")
 
     expected = case.get("expected", {}) or {}
@@ -197,14 +203,17 @@ def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method
 
 
 def _build_assertion_item(assertion: Dict[str, Any], endpoint: str, method: str,
-                          stability: Any = None) -> Dict[str, Any]:
+                          stability: Any = None, sample: Any = None) -> Dict[str, Any]:
     """Build a Postman item from an assertion rule."""
     rule = assertion.get("rule", "Assertion")
     category = assertion.get("category", "general")
     severity = assertion.get("severity", "medium")
 
     # The same reading as the live runner on an assertion card.
-    plan = plan_rule(rule, assertion_card=True, request_url=endpoint, stability=stability)
+    # The guards run on the fetched sample, as in the app.
+    reply = {"body": sample, "status": 200, "headers": {}} if sample is not None else None
+    plan = plan_rule(rule, assertion_card=True, request_url=endpoint, stability=stability,
+                     reply=reply)
     skip_reason = plan.get("skip")
     if assertion.get("uses_request_of"):
         skip_reason = borrowed_value_reason(assertion["uses_request_of"])
@@ -278,7 +287,8 @@ def generate_postman_collection(
             case = {**case, "category": case.get("category") or category}
             items.append(_build_case_item(case, endpoint, method, sample_etag, stability))
     for assertion in assertions:
-        items.append(_build_assertion_item(assertion, endpoint, method, stability))
+        items.append(_build_assertion_item(assertion, endpoint, method, stability,
+                                           test_data.get("sample_response")))
 
     if not items:
         # Minimal fallback collection with a smoke-test request

@@ -23,6 +23,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from core.assertion_rules import (
+    RANGE_REVERSED_REASON,
+    each_item_value,
     EACH_CHECKED,
     TYPE_UNCHECKED,
     rule_checks_type,
@@ -175,10 +177,17 @@ _MISBEHAVE_WORDS_RE = re.compile(
     r"\b(?:malformed|invalid|corrupted|truncated|partial)\s+(?:json\s+)?response|"
     r"\bupstream\s+failure|\bdependency\s+down|\bserver\s+error\s+simulation|"
     r"\bmock(?:ed)?\s+server|\bmocked\s+response|\bsimulated\s+5(?:xx|\d\d)\b|"
-    r"\bforce[sd]?\s+(?:an?\s+)?(?:\w+\s+){0,2}?(?:5xx|5\d\d)\b|\bvia\s+a\s+proxy\b|"
+    r"\bforce[sd]?\s+(?:an?\s+)?(?:\w+\s+){0,2}?(?:5xx|5\d\d)\b|"
+    # Round 9: a reply the server must be made to send.
+    r"\bresponse\s+(?:with\s+|is\s+)?missing\b|\bschema\s+(?:breakage|change)\b|"
+    r"\bjson\s+corrupted\b|\bcorrupted\s+json\b|\btrailing\s+comma\b|"
+    r"\btest(?:ing)?\s+hook\b|\btest\s+proxy\b|\b(?:through|via)\s+a\s+(?:test\s+)?proxy\b|"
+    r"\bforce\s+the\s+server\b|\bomit(?:s|ted)?\s+the\s+['\"][^'\"]+['\"]\s+(?:field|property)\b|"
     r"\bsimulat(?:e|es|ed|ing)\b(?:\W+\w+){0,3}?\W+(?:server|outage|failure|5\d\d|error)\b",
     re.IGNORECASE,
 )
+_MISSING_FIELD_TITLE_RE = re.compile(r"\bmissing\s+(?:mandatory|required)\s+field\b", re.IGNORECASE)
+_REPLY_TITLE_RE = re.compile(r"\b(?:response|schema)\b", re.IGNORECASE)
 MISBEHAVING_SERVER_REASON = (
     "This test needs the server to misbehave (for example, send broken JSON), which one "
     "normal request can't cause. Check it with a mock server."
@@ -195,7 +204,12 @@ def _needs_misbehaving_server(test_case: Dict[str, Any], expected_codes: List[in
     if test_case.get("rule"):
         return False
     text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
-    return bool(_MISBEHAVE_WORDS_RE.search(text))
+    if _MISBEHAVE_WORDS_RE.search(text):
+        return True
+    # "Missing required field" is about the reply only when the title says
+    # "response" or "schema" ("Missing required query parameter" is the request).
+    title = str(test_case.get("title") or "")
+    return bool(_MISSING_FIELD_TITLE_RE.search(title) and _REPLY_TITLE_RE.search(title))
 
 
 def expects_only_5xx(test_case: Dict[str, Any], expected_codes: Optional[List[int]] = None) -> bool:
@@ -308,6 +322,24 @@ def card_skip_reason(
     return _unmet_condition_reason(test_case, codes, url, req_headers, req_body, sample_etag)
 
 
+def own_credential_variation(test_case: Dict[str, Any]) -> bool:
+    """A negative or edge card about the credential ("Malformed cookie") that
+    isn't a login test (it doesn't expect 401/403) but carries its own
+    credential header: sending the user's real one instead would judge a
+    different test."""
+    if test_case.get("category") not in ("negative", "edge") or _is_login_test(test_case):
+        return False
+    text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}".lower()
+    if not any(word in text for word in _LOGIN_TEST_WORDS):
+        # "Null firstname" with a placeholder cookie: about the body, so the
+        # user's real login is sent and the card runs.
+        return False
+    request = test_case.get("request")
+    headers = request.get("headers") if isinstance(request, dict) else None
+    return isinstance(headers, dict) and any(
+        _is_sensitive_header(k) and v not in (None, "") for k, v in headers.items())
+
+
 def dropped_credential_headers(test_case: Dict[str, Any], sent_headers: Dict[str, Any]) -> List[str]:
     """Credential headers the case's own request carries that weren't sent
     (a made-up token Apitrek drops)."""
@@ -390,6 +422,166 @@ def _type_matches(value: Any, word: str) -> bool:
 
 
 def _run_assertion_rule(
+    rule: str,
+    response_data: Any,
+    status_code: int,
+    response_headers: Any = None,
+    assertion_card: bool = False,
+    request_url: Optional[str] = None,
+) -> Tuple[bool, str, bool]:
+    """Check one free-text rule, then run the safety guards (G1-G3) on the
+    verdict. The single entry point for the runner; the exports ask the same
+    guards through ``guard_reason``."""
+    args = (response_data, status_code, response_headers, assertion_card, request_url)
+    result = _run_unguarded(rule, *args)
+    reason = _guard_reason(normalize_rule(rule), result, args)
+    if reason is not None:
+        return False, reason, False
+    return result
+
+
+# --- safety guards (round 9) ----------------------------------------------------
+#
+# They only make a verdict more careful: PASSED or FAILED may become Needs
+# review, never the other way round.
+#   G1  every number and type word in a PASSED rule must matter;
+#   G2  a describing word ("valid", "non-empty", "positive", "unique") in a
+#       PASSED rule counts only if its check shows in the result line;
+#   G3  a FAILED "field 'X' MISSING" must name a field the rule really names.
+
+_GUARD_NUM_RE = re.compile(r"(?<![\w.\-/])(\d+)(?![\w.\-/])")
+# "RFC 5322", "ISO 8601", "UTF-8", "HTTP/2", "v1", "SHA 256": part of a name.
+_GUARD_NAME_PREFIX_RE = re.compile(
+    r"\b(?:rfc|iso|utf|http|v|base|sha|md|ipv|oauth|tls|ssl|h)[\s\-]*$", re.IGNORECASE)
+_GUARD_EXAMPLE_RE = re.compile(r"\((?:e\.g\.?|for example|eg|such as)[^)]*\)", re.IGNORECASE)
+_GUARD_TYPE_SWAP = {"integer": "string", "int": "string", "number": "string",
+                    "string": "integer", "boolean": "string", "bool": "string"}
+_GUARD_TYPE_RE = re.compile(r"\b(" + "|".join(_GUARD_TYPE_SWAP) + r")\b", re.IGNORECASE)
+GUARD_MAX_RUNS = 8
+TOO_MANY_PARTS_REASON = "Too many parts to check one by one, so this rule needs a manual look."
+
+# G2: a describing word, and what a PASSED line shows when its check ran.
+_GUARD_DESCRIBING = (
+    # "valid" (not "valid request/input/token…", which describe the request)
+    (re.compile(r"\bvalid\b(?!\s+(?:requests?|inputs?|tokens?|credentials?|calls?|"
+                r"parameters?|params?|payloads?|users?|sessions?|ids?)\b)", re.IGNORECASE),
+     re.compile(r"format OK|\bvalid\b|is a numeric|matches|URL OK|date|equals the", re.IGNORECASE)),
+    (re.compile(r"\bnon-?empty\b|\bnot (?:be )?empty\b", re.IGNORECASE),
+     re.compile(r"not empty|non-empty", re.IGNORECASE)),
+    (re.compile(r"\bpositive\b", re.IGNORECASE), re.compile(r"positive", re.IGNORECASE)),
+    (re.compile(r"\bunique\b", re.IGNORECASE), re.compile(r"unique", re.IGNORECASE)),
+)
+# "valid integer": "valid" + a type is a type check.
+_VALID_TYPE_RE = re.compile(r"\bvalid\s+(integer|number|string|boolean)\b", re.IGNORECASE)
+_FORMAT_FIELD_WORD_RE = re.compile(
+    r"\b(?:e-?mail|url|uri|website|link|homepage|date|uuid|guid)\b", re.IGNORECASE)
+
+# G3: words that describe a field, never name one.
+_GUARD_STOP = {
+    "non", "valid", "required", "unique", "positive", "present", "mandatory", "optional",
+    "correct", "proper", "expected", "numeric", "nonempty", "empty", "all", "each", "every",
+    "any", "its", "the", "a", "an", "exactly", "only", "following", "fields", "keys",
+    "properties", "value", "values", "type", "types", "string", "integer", "number",
+    "boolean", "field", "item", "items", "object", "element",
+}
+_MISSING_FIELD_RE = re.compile(r"field '([^']+)' MISSING")
+_STATUS_LINE_RE = re.compile(r"^Expected (?:anything but )?HTTP ")
+
+
+def guard_mutations(rule: str):
+    """(word, [changed rules]) for every number and type word G1 tests.
+
+    Not changed: numbers that are part of a name ("RFC 5322", "UTF-8",
+    "HTTP/2"), part of a word or field ("userId2", "v1.2"), or inside an
+    example; and "array"/"list"/"object", which often aren't a field's type.
+    """
+    text = normalize_rule(rule)
+    scan = _GUARD_EXAMPLE_RE.sub(lambda m: " " * len(m.group(0)), text)
+    for match in _GUARD_NUM_RE.finditer(scan):
+        if _GUARD_NAME_PREFIX_RE.search(scan[: match.start()]):
+            continue
+        n = int(match.group(1))
+        alternatives = {n + 7919, 0, 2 if n == 1 else 1}
+        if 100 <= n <= 599:
+            alternatives.add(419 if n == 418 else 418)
+        alternatives.discard(n)
+        yield match.group(1), [text[: match.start()] + str(a) + text[match.end():]
+                               for a in sorted(alternatives)]
+    for match in _GUARD_TYPE_RE.finditer(scan):
+        word = match.group(1)
+        yield word, [text[: match.start()] + _GUARD_TYPE_SWAP[word.lower()] + text[match.end():]]
+
+
+def _deep_keys(data: Any, out: Optional[set] = None) -> set:
+    out = set() if out is None else out
+    if isinstance(data, dict):
+        for key, value in data.items():
+            out.add(str(key).lower())
+            _deep_keys(value, out)
+    elif isinstance(data, list):
+        for value in data[:20]:
+            _deep_keys(value, out)
+    return out
+
+
+def _named_in_line(word: str, detail: str) -> bool:
+    return bool(re.search(r"(?<![\w.])" + re.escape(word) + r"(?![\w.])", detail, re.IGNORECASE))
+
+
+def _guard_reason(rule: str, result: Tuple[bool, str, bool], args: tuple) -> Optional[str]:
+    ok, detail, verifiable = result
+    if not verifiable:
+        return None
+    if ok:
+        # G1: a number or type word that no change of it can make fail did nothing.
+        pending = [(w, m) for w, m in guard_mutations(rule) if not _named_in_line(w, detail)]
+        if sum(len(m) for _w, m in pending) > GUARD_MAX_RUNS:
+            return TOO_MANY_PARTS_REASON
+        for word, mutated in pending:
+            if all(_run_unguarded(m, *args)[::2] == (True, True) for m in mutated):
+                return partly_checked_reason(detail, word)
+        # G2: a describing word counts only if its check shows in the line.
+        if not _STATUS_LINE_RE.match(detail):
+            for word_re, evidence_re in _GUARD_DESCRIBING:
+                word = word_re.search(rule)
+                if not word or evidence_re.search(detail):
+                    continue
+                valid_type = _VALID_TYPE_RE.search(rule)
+                if word.group(0).lower() == "valid" and valid_type and re.search(
+                        rf"type {valid_type.group(1).lower()} OK", detail) \
+                        and not _FORMAT_FIELD_WORD_RE.search(rule):
+                    # "valid integer" is a type check, but "'email' must be a
+                    # valid string" asks for the email format, not checked.
+                    continue
+                return partly_checked_reason(detail, word.group(0))
+        return None
+    # G3: "field 'X' MISSING" for a word that describes, or that the parser
+    # picked while the rule names another word the reply has.
+    missing = _MISSING_FIELD_RE.search(detail)
+    if not missing:
+        return None
+    name = missing.group(1)
+    if f"'{name}'" in rule or f'"{name}"' in rule:
+        return None
+    leaf = name.split(".")[-1].lower()
+    data = args[0]
+    keys = _deep_keys(data)
+    own = {part.lower() for part in name.split(".")}
+    words = {w.lower() for w in re.findall(r"[A-Za-z_]\w*", rule)} - own - _GUARD_STOP
+    if leaf in _GUARD_STOP or (leaf not in keys and words & keys):
+        return f"\"{name}\" isn't a field in the reply, so this rule needs a manual look."
+    return None
+
+
+def guard_reason(rule: str, response_data: Any, status_code: int = 200, response_headers: Any = None,
+                 assertion_card: bool = False, request_url: Optional[str] = None) -> Optional[str]:
+    """The message a guard gives this rule on this reply, or None. The
+    exports use it so they skip with the live message."""
+    args = (response_data, status_code, response_headers, assertion_card, request_url)
+    return _guard_reason(normalize_rule(rule), _run_unguarded(rule, *args), args)
+
+
+def _run_unguarded(
     rule: str,
     response_data: Any,
     status_code: int,
@@ -668,6 +860,10 @@ def _check_rule_part(
     if target is None and each_phrase:
         # "each item contains integer id", "the userId value must …"
         target = each_item_field(rule) or each_named_field(rule)
+        if target is not None and expected_value is None and contains_value is None \
+                and count is None and number is None:
+            # "each item has postId 1"
+            expected_value = each_item_value(rule)
     if target is None and "header" in lowered:
         # "Response must include an ETag header"
         target = unquoted_named_target(rule)
@@ -797,6 +993,11 @@ def _check_rule_part(
         if contains_value is not None:
             return _check_contains(value)
         if expected_value is not None:
+            # "non-empty equal to 1": for a value, present and not null.
+            non_empty = rule_requires_non_empty(rule)
+            if non_empty and is_empty_value(value):
+                return False, f"field '{target}' is empty", True
+            not_empty_note = ", not empty" if non_empty else ""
             # "integer equal to 99": the type and the value are both checked.
             typed = typed_value_word(rule)
             if typed and not _type_matches(value, typed):
@@ -816,7 +1017,7 @@ def _check_rule_part(
                 ), True
             if values_equal(value, expected_value):
                 type_note = f", type {typed} OK" if typed else ""
-                return True, f"field '{target}' value matches{type_note}", True
+                return True, f"field '{target}' value matches{type_note}{not_empty_note}", True
             return False, (
                 f"field '{target}' value differs (expected {expected_value!r}, "
                 f"got {_value_repr(value, redact)})"
@@ -1089,6 +1290,16 @@ def _check_header_value(response_headers: Any, rule: Dict[str, str]) -> Tuple[bo
     return False, f"header '{name}' is {str(actual)!r}, expected {rule['value']!r}", True
 
 
+def _pair_text(pair: Dict[str, Any]) -> str:
+    """"id integer", "title non-empty string", "email format OK"."""
+    if pair["type"]:
+        return f"{pair['field']} {'non-empty ' if pair.get('non_empty') else ''}{pair['type']}"
+    name = pair["format"]["name"]
+    if name.lower() == str(pair["field"]).lower():
+        return f"{pair['field']} format OK"
+    return f"{pair['field']} {name} format OK"
+
+
 def _check_type_pairs(data: Any, rule: str, pairs: List[Dict[str, Any]]) -> Tuple[bool, str, bool]:
     located = _find_list(data, "")
     list_name = each_list_name(rule)
@@ -1115,9 +1326,7 @@ def _check_type_pairs(data: Any, rule: str, pairs: List[Dict[str, Any]]) -> Tupl
             fmt = pair["format"]
             if fmt and not (isinstance(value, str) and fmt["pattern"].match(value)):
                 return False, f"item {i}: {field} is not a valid {fmt['name']}", True
-    listed = ", ".join(
-        f"{p['field']} {'non-empty ' if p.get('non_empty') else ''}"
-        f"{p['type'] or 'valid ' + p['format']['name']}" for p in pairs)
+    listed = ", ".join(_pair_text(p) for p in pairs)
     return True, f"all {len(items)} items: {listed}", True
 
 
@@ -1219,6 +1428,8 @@ def _check_number(label: str, value: Any, number: Dict[str, Any],
         else:
             kind = "null" if value is None else type(value).__name__
         return False, f"{label} is {kind}, not a number", False
+    if number.get("reversed"):
+        return False, RANGE_REVERSED_REASON, False
     expected = ("not " if number["negated"] else "") + number["text"]
     shown = "<number>" if redact else _number_text(value)
     if number_matches(value, number):
@@ -1277,25 +1488,47 @@ _LOGIN_TEST_WORDS = (
 )
 
 
-def _is_login_test(test_case: Dict[str, Any]) -> bool:
-    """True when this case exists to test the login itself.
+# The value every login test sends for a credential it attacks: never the
+# AI's made-up value, never the user's login.
+FIXED_TEST_TOKEN = "apitrek-invalid-test-token"
 
-    A login test is a negative or edge case that either expects only 401/403
-    (``core.auth_check.is_auth_test``) or says in its title/description that
-    the credential is what it attacks ("Missing session cookie", "Expired
-    token"). Such a test must send the broken or missing credential it
-    describes; every other test keeps the user's real one.
+
+def _is_login_test(test_case: Dict[str, Any]) -> bool:
+    """True when this case exists to test the login itself: it expects 401
+    or 403 AND says in its title/description that the credential is what it
+    attacks ("Expired token", "Missing session cookie"). Such a test sends
+    the broken or missing credential it describes (as the fixed test value);
+    every other test keeps the user's real one, and a card that carries its
+    own credential otherwise is Needs review.
     """
     if not isinstance(test_case, dict):
         return False
-    if test_case.get("category", "positive") not in ("negative", "edge"):
+    codes = _normalize_expected_status(_get_expected_status(test_case)) or []
+    if not {401, 403} & set(codes):
         return False
-    if is_auth_test(test_case):
-        return True
     text = (
         f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
     ).lower()
     return any(word in text for word in _LOGIN_TEST_WORDS)
+
+
+def export_request_headers(test_case: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The case's own request headers as an export sends them: a login
+    test's credential is the fixed test value; any other made-up credential
+    is left out (that card is a skip). Never the AI's value."""
+    request = test_case.get("request")
+    headers = request.get("headers") if isinstance(request, dict) else None
+    if not isinstance(headers, dict):
+        return headers
+    login = _is_login_test(test_case)
+    out = {}
+    for key, value in headers.items():
+        if _is_sensitive_header(key) and value not in (None, ""):
+            if login:
+                out[key] = FIXED_TEST_TOKEN
+            continue
+        out[key] = value
+    return out
 
 
 def _build_request(
@@ -1354,9 +1587,12 @@ def _build_request(
                     # Explicit "omit this header"
                     req_headers.pop(key, None)
                     continue
-                req_headers[key] = value
                 if _is_sensitive_header(key):
+                    # The fixed test value, never the AI's made-up one.
+                    req_headers[key] = FIXED_TEST_TOKEN
                     test_credentials.append(str(key))
+                    continue
+                req_headers[key] = value
         else:
             req_headers = dict(headers or {})
             for key, value in case_headers.items():
@@ -1521,7 +1757,8 @@ def execute_test_case(
         })
         if unjudged_reason is None:
             unjudged_reason = client_changed_url_reason(url, sent_url)
-        if unjudged_reason is None and dropped_credential_headers(test_case, req_headers):
+        if unjudged_reason is None and (dropped_credential_headers(test_case, req_headers)
+                                        or own_credential_variation(test_case)):
             # The test is about its own token; judging the request without
             # it would judge a different test.
             unjudged_reason = OWN_LOGIN_REASON

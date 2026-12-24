@@ -266,7 +266,9 @@ def test_negative_cases_apply_their_own_request():
     script = generate_pytest_script("https://api.example.com/items/1", "GET", PER_CASE_REQUEST)
     ast.parse(script)
     # altered headers are threaded through
-    assert 'headers={"Authorization": "Bearer expired"}' in script
+    # Round 9: a login test exports the fixed test value, never the AI's token.
+    assert 'headers={"Authorization": "apitrek-invalid-test-token"}' in script
+    assert "Bearer expired" not in script
     # altered URL is used verbatim
     assert "_make_request(HTTP_METHOD, 'https://api.example.com/items/abc'" in script
     # positive still hits the baseline constant

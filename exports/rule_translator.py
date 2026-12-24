@@ -22,6 +22,8 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.assertion_rules import (
+    each_item_value,
+    RANGE_REVERSED_REASON,
     EACH_CHECKED,
     TYPE_UNCHECKED,
     rule_checks_type,
@@ -105,19 +107,42 @@ def _leftover_reason(leftover: str) -> str:
 # --- planning -------------------------------------------------------------------
 
 def plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str] = None,
-              stability: Optional[dict] = None) -> Dict[str, Any]:
+              stability: Optional[dict] = None, reply: Optional[dict] = None) -> Dict[str, Any]:
     """The checks a rule needs, in the live checker's reading (see module doc).
 
     ``stability`` (the repeat-call comparison) marks a field that was missing
     in some calls, or sits in a list that was empty in some calls, as
-    optional: when it's absent the export skips instead of failing."""
+    optional: when it's absent the export skips instead of failing.
+
+    ``reply`` ({"body", "status", "headers"}: the fetched sample) lets the
+    safety guards run exactly as in the app; when a guard would make the
+    rule Needs review, the export skips with the same message. Without a
+    reply, a number or type word whose change doesn't change the checks is
+    reported as not checked (the same idea, read from the plan)."""
     plan = _plan_rule(rule, assertion_card, request_url)
+    if "parts" in plan:
+        reason = _guard_skip(rule, plan, assertion_card, request_url, reply)
+        if reason is not None:
+            return {"skip": reason}
     if stability and stability.get("ran") and "parts" in plan:
         for part in plan["parts"]:
             spec = part.get("spec")
             if spec and not spec.get("optional") and _is_flaky_path(spec["target"], stability):
                 spec["optional"] = True
     return plan
+
+
+def _guard_skip(rule: Any, plan: Dict[str, Any], assertion_card: bool,
+                request_url: Optional[str], reply: Optional[dict]) -> Optional[str]:
+    """The live safety guards' message for this rule, or None."""
+    from core.test_executor import guard_mutations, guard_reason
+    if reply is not None:
+        return guard_reason(rule, reply.get("body"), reply.get("status", 200),
+                            reply.get("headers") or {}, assertion_card, request_url)
+    for word, mutated in guard_mutations(str(rule)):
+        if all(_plan_rule(m, assertion_card, request_url) == plan for m in mutated):
+            return f'Not checked: "{word}". So this rule needs a manual look.'
+    return None
 
 
 def _is_flaky_path(target: str, stability: dict) -> bool:
@@ -273,6 +298,8 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
 
     contains = contains_rule(rule)
     number = number_rule(rule) if count is None else None
+    if number is not None and number.get("reversed"):
+        return _skip(RANGE_REVERSED_REASON)
     if count is not None:
         target, expected_value, contains_value = count["field"], None, None
     elif number is not None:
@@ -287,6 +314,9 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
         target = unquoted_named_target(rule)
     if target is None and each_phrase:
         target = each_item_field(rule) or each_named_field(rule)
+        if target is not None and expected_value is None and contains_value is None \
+                and count is None and number is None:
+            expected_value = each_item_value(rule)
     if target is None and "header" in lowered:
         target = unquoted_named_target(rule)
     if target is None:
@@ -659,6 +689,8 @@ def _field_body(spec: Dict[str, Any], found: str, value: str, ind: str,
                 _skip_line(ind + "    ", f"field '{t}' holds no text, list or object")]
         return out
     if spec["expected"] is not None:
+        if spec["non_empty"]:
+            out.append(f"{ind}assert not _empty({value})")
         if spec["typed"]:
             out.append(f"{ind}assert _is_type({value}, {spec['typed']!r})")
         literal = _literal_compare(value, spec["expected"], sample) if sample_found else None
@@ -993,6 +1025,7 @@ JS_EVALUATOR = r"""var apitrek = (function () {
       return ok ? {} : {fail: "field '" + t + "' doesn't contain the value"};
     }
     if (s.expected !== null && s.expected !== undefined) {
+      if (s.non_empty && empty(v)) { return {fail: "field '" + t + "' is empty"}; }
       if (s.typed && !isType(v, s.typed)) { return {fail: "field '" + t + "' is not " + s.typed}; }
       return same(v, s.expected) ? {} : {fail: "field '" + t + "' value differs"};
     }

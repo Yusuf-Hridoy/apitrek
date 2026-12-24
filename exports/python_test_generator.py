@@ -12,7 +12,12 @@ from core.assertion_rules import (
     borrowed_value_reason,
     case_has_nothing_to_check,
 )
-from core.test_executor import MISBEHAVING_SERVER_REASON, card_skip_reason, expects_only_5xx
+from core.test_executor import (
+    MISBEHAVING_SERVER_REASON,
+    card_skip_reason,
+    expects_only_5xx,
+    export_request_headers,
+)
 from exports.rule_translator import PY_HELPERS, plan_rule, pytest_lines
 
 
@@ -183,7 +188,8 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
         body = req.get("body")
         if body is not None:
             kwargs.append(f"json={json.dumps(body)}")
-        headers = req.get("headers")
+        # A login test sends the fixed test value; never the AI's token.
+        headers = export_request_headers(case)
         if isinstance(headers, dict) and headers:
             kwargs.append(f"headers={json.dumps(headers)}")
         kwarg_str = (", " + ", ".join(kwargs)) if kwargs else ""
@@ -236,7 +242,10 @@ def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, end
         seen_names.add(name)
 
         # The same reading as the live runner on an assertion card.
-        plan = plan_rule(rule, assertion_card=True, request_url=endpoint, stability=stability)
+        # The guards run on the fetched sample, as in the app.
+        reply = {"body": sample, "status": 200, "headers": {}} if sample is not None else None
+        plan = plan_rule(rule, assertion_card=True, request_url=endpoint, stability=stability,
+                         reply=reply)
         skip_reason = plan.get("skip")
         if assertion.get("uses_request_of"):
             skip_reason = borrowed_value_reason(assertion["uses_request_of"])

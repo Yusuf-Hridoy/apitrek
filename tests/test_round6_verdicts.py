@@ -94,7 +94,8 @@ def test_login_negative_card_is_unchanged():
             "expected": {"status_code": 401}}
     result, sent = run_card(case, {"error": "unauthorized"}, 401)
     assert result["outcome"] == "passed"
-    assert sent.call_args.kwargs["headers"]["Authorization"] == "Bearer expired"
+    # Round 9: the fixed test value, never the AI's made-up one.
+    assert sent.call_args.kwargs["headers"]["Authorization"] == "apitrek-invalid-test-token"
 
 
 def test_made_up_token_card_exports_as_a_skip():
@@ -242,12 +243,18 @@ def _live(entry):
 RULE_ENTRIES = [e for e in CORPUS if "rule" in e]
 
 
+def _reply_of(entry):
+    """The corpus reply, so the safety guards run as in the app (round 9)."""
+    return {"body": entry["body"], "status": entry["status"], "headers": entry["headers"]}
+
+
 @pytest.mark.parametrize("entry", RULE_ENTRIES, ids=[f"{i:03d}" for i in range(len(RULE_ENTRIES))])
 def test_pytest_export_parity(entry):
     """Every corpus rule the app passes or fails is a real pytest check, and
     every translation gives the app's verdict on the same reply."""
     live = _live(entry)
-    plan = plan_rule(entry["rule"], entry["is_assertion_card"], entry.get("request_url"))
+    plan = plan_rule(entry["rule"], entry["is_assertion_card"], entry.get("request_url"),
+                     reply=_reply_of(entry))
     if live != "not_verifiable":
         assert "skip" not in plan, plan
     if "skip" in plan:
@@ -276,7 +283,7 @@ def test_postman_export_parity():
     for entry in RULE_ENTRIES:
         cases.append({"rule": entry["rule"], "live": _live(entry),
                       "plan": plan_rule(entry["rule"], entry["is_assertion_card"],
-                                        entry.get("request_url")),
+                                        entry.get("request_url"), reply=_reply_of(entry)),
                       "status": entry["status"], "headers": entry["headers"],
                       "body": entry["body"]})
     script = "var EVALUATOR = " + json.dumps(JS_EVALUATOR) + ";\nvar CASES = " + json.dumps(cases) + ";\n" + r"""

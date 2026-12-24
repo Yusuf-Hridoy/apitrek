@@ -974,7 +974,8 @@ def test_expired_token_test_sends_the_expired_token(mock_request):
     execute_test_case(case, ENDPOINT, "PUT", headers=dict(FORM_HEADERS),
                       body={"firstname": "x"})
     _, kwargs = mock_request.call_args
-    assert kwargs["headers"]["Cookie"] == "token=expired456"
+    # Round 9: the fixed test value, never the AI's made-up one.
+    assert kwargs["headers"]["Cookie"] == "apitrek-invalid-test-token"
 
 
 @patch("core.test_executor.safe_request")
@@ -992,14 +993,16 @@ def test_validation_negative_keeps_the_real_login(mock_request):
 
 @patch("core.test_executor.safe_request")
 def test_malformed_cookie_edge_case_is_a_login_test_by_keyword(mock_request):
-    """It expects 400, so is_auth_test says no — the title is what marks it."""
+    """Round 9: a login test expects 401/403. This card is about the cookie
+    but expects 400, so its own value isn't sent and the real one would
+    judge a different test: Needs review."""
     mock_request.return_value = _mock_response(status=400)
     case = _login_case("Malformed cookie (missing equals sign)", "edge",
                        {"Cookie": "tokenREAL"}, 400)
-    execute_test_case(case, ENDPOINT, "PUT", headers=dict(FORM_HEADERS),
-                      body={"firstname": "x"})
-    _, kwargs = mock_request.call_args
-    assert kwargs["headers"]["Cookie"] == "tokenREAL"
+    result = execute_test_case(case, ENDPOINT, "PUT", headers=dict(FORM_HEADERS),
+                               body={"firstname": "x"})
+    assert result["outcome"] == "needs_review"
+    assert any("its own login header" in a.get("detail", "") for a in result["assertion_results"])
 
 
 @patch("core.test_executor.safe_request")
@@ -1159,7 +1162,11 @@ def test_conditional_rule_on_other_status_is_not_checked():
 
 
 def test_conditional_rule_on_matching_status_is_checked():
-    assert _run_assertion_rule(RETRY_AFTER_RULE, {}, 429, {"Retry-After": "30"})[::2] == (True, True)
+    # Round 9 (G2): "positive integer" was never checked on the header, so a
+    # present header is honest Needs review, not PASSED.
+    ok, detail, verifiable = _run_assertion_rule(RETRY_AFTER_RULE, {}, 429, {"Retry-After": "30"})
+    assert (ok, verifiable) == (False, False)
+    assert 'Not checked: "integer"' in detail
     ok, detail, verifiable = _run_assertion_rule(RETRY_AFTER_RULE, {}, 429, {})
     assert (ok, verifiable) == (False, True)
     assert "MISSING" in detail

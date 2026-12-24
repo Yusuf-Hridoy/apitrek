@@ -256,7 +256,8 @@ def test_case_request_endpoint_and_headers_are_applied():
     assert items["TC-POS-01"]["request"]["header"] == []
     # negative carries its own header and mutated URL
     assert items["TC-NEG-01"]["request"]["header"] == [
-        {"key": "Authorization", "value": "Bearer expired", "type": "text"}
+        # Round 9: the fixed test value, never the AI's token.
+        {"key": "Authorization", "value": "apitrek-invalid-test-token", "type": "text"}
     ]
     assert items["TC-NEG-04"]["request"]["url"]["raw"] == "https://api.example.com/items/abc"
 

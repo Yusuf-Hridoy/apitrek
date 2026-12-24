@@ -360,8 +360,9 @@
       "name": "Leanne Graham",
       "username": "Bret"
     },
-    "expected": "pass",
-    "is_assertion_card": true
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 9 G2: a hidden Wrong PASS. 'positive integer' was never checked on the header, so it is honest Needs review"
   },
   {
     "rule": "When 429 is returned, a 'Retry-After' header must be present with a positive integer value.",
@@ -5582,5 +5583,817 @@
     "expected": "pass",
     "is_assertion_card": true,
     "note": "round 8: #1 a path that ends at a list is about the list itself"
+  },
+  {
+    "rule": "each item has non-empty string body",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus"
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: A: describing words are not field names"
+  },
+  {
+    "rule": "each item has non-empty string body",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": ""
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: A: one empty body"
+  },
+  {
+    "rule": "each item has a valid email",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus"
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: A: 'valid' + email field is the email format"
+  },
+  {
+    "rule": "each item has a valid email",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "not-valid",
+        "body": "est natus"
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: A: one bad email"
+  },
+  {
+    "rule": "each object contains required fields",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus"
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 9: A: the fields aren't named"
+  },
+  {
+    "rule": "each item has integer id and valid email",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus"
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: A: type pair + format pair"
+  },
+  {
+    "rule": "each item has integer id and valid email",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "nope",
+        "body": "est natus"
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: A: one bad email"
+  },
+  {
+    "rule": "each item contains integer postId, valid email",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus"
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: A: type pair + format pair"
+  },
+  {
+    "rule": "each item contains integer postId, valid email",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": "1",
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus"
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: A: one postId is a string"
+  },
+  {
+    "rule": "'email' must be a valid string",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "email": "not-valid"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 9: A G2: 'valid' was never checked"
+  },
+  {
+    "rule": "field 'id' is integer 999",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: the number is compared (was a hidden Wrong PASS)"
+  },
+  {
+    "rule": "field 'id' is integer 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: type + value"
+  },
+  {
+    "rule": "field 'id' must be integer 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: type + value"
+  },
+  {
+    "rule": "field 'id' is of 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: 'of N'"
+  },
+  {
+    "rule": "field 'id' is of 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 999
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: 'of N'"
+  },
+  {
+    "rule": "field 'id' is = 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: '= N'"
+  },
+  {
+    "rule": "field 'id' is = 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 999
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: '= N'"
+  },
+  {
+    "rule": "field 'id' with value 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: 'with value N'"
+  },
+  {
+    "rule": "field 'id' with value 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 999
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: 'with value N'"
+  },
+  {
+    "rule": "field 'id' must be an integer with value 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: type + 'with value N'"
+  },
+  {
+    "rule": "field 'id' must be an integer with value 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 999
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: type + 'with value N'"
+  },
+  {
+    "rule": "field 'id' is integer = 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: type + '= N'"
+  },
+  {
+    "rule": "field 'id' is integer = 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 999
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: type + '= N'"
+  },
+  {
+    "rule": "each item has integer postId 999",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus"
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: each item, value differs"
+  },
+  {
+    "rule": "each item has postId 1",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus"
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: each item, value matches"
+  },
+  {
+    "rule": "each item has postId 1",
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 2,
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus"
+      },
+      {
+        "postId": 1,
+        "id": 3,
+        "name": "odio adipisci",
+        "email": "Nikita@garfield.biz",
+        "body": "quia molestiae"
+      }
+    ],
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: each item, one value differs"
+  },
+  {
+    "rule": "field 'code' is string 12345",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "12345"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: string value"
+  },
+  {
+    "rule": "field 'code' is string 12345",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": 12345
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: a number is not a string"
+  },
+  {
+    "rule": "field 'id' must be an integer in 5-10",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 7
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: a range"
+  },
+  {
+    "rule": "field 'id' must be an integer in 5-10",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: a range"
+  },
+  {
+    "rule": "field 'id' must be valid integer",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: 'valid' + a type is a type check"
+  },
+  {
+    "rule": "field 'id' must be valid integer",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "1"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: 'valid' + a type is a type check"
+  },
+  {
+    "rule": "the id field must be non-empty equal to 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: B: non-empty number = present and not null"
+  },
+  {
+    "rule": "the id field must be non-empty equal to 1",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": null
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: B: null is empty"
+  },
+  {
+    "rule": "The 'email' field must match RFC‑5322 email pattern; any deviation should cause the test to fail.",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "email": "a@b.co"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 9: F: the trailing purpose phrase is dropped"
+  },
+  {
+    "rule": "The 'email' field must match RFC‑5322 email pattern; any deviation should cause the test to fail.",
+    "status": 200,
+    "headers": {},
+    "body": {
+      "email": "nope"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 9: F: the trailing purpose phrase is dropped"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-40",
+      "category": "edge",
+      "title": "Response with missing mandatory field (schema breakage)",
+      "description": "Force the server (via a testing hook) to omit the 'title' field from the response.",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "title": "x",
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 9: D: needs a faked server reply"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-41",
+      "category": "edge",
+      "title": "Response JSON corrupted with trailing comma",
+      "description": "Through a test proxy, append a trailing comma to the JSON payload.",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "title": "x",
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 9: D: needs a faked server reply"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-42",
+      "category": "edge",
+      "title": "Response missing required 'email' field",
+      "description": "Simulate a schema change where the 'email' property is omitted.",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "title": "x",
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 9: D: needs a faked server reply"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-43",
+      "category": "negative",
+      "title": "Missing required query parameter 'age'",
+      "description": "Send the request without the age parameter",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {
+      "error": "age is required"
+    },
+    "expected": "pass",
+    "note": "round 9: D: the request is missing something, so it runs"
+  },
+  {
+    "case": {
+      "id": "TC-POS-50",
+      "category": "positive",
+      "title": "Send a Bearer token on a public endpoint",
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer abc"
+        }
+      },
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "title": "x",
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 9: E: a made-up token is never sent outside a 401/403 login test"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-50",
+      "category": "negative",
+      "title": "Send a Bearer token on a public endpoint",
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer abc"
+        }
+      },
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "title": "x",
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 9: E: a made-up token is never sent outside a 401/403 login test"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-50",
+      "category": "edge",
+      "title": "Send a Bearer token on a public endpoint",
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer abc"
+        }
+      },
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": 1,
+      "title": "x",
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 9: E: a made-up token is never sent outside a 401/403 login test"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-51",
+      "category": "negative",
+      "title": "Invalid token is rejected",
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer abc"
+        }
+      },
+      "expected": {
+        "status_code": 401
+      }
+    },
+    "status": 401,
+    "headers": {},
+    "body": {
+      "error": "unauthorized"
+    },
+    "expected": "pass",
+    "note": "round 9: E: the login test is sent with the fixed test value and judged"
   }
 ]

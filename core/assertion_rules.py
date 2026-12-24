@@ -298,7 +298,24 @@ def rule_field_and_value(rule: str) -> Tuple[Optional[str], Optional[str]]:
             value = unquoted_value
         if value is None:
             value = _literal_after_equal_to(text)
+    if value is None:
+        # "is integer 1", "is of 1", "is = 1", "with value 1", "must be an
+        # integer with value 1": a value written after a type or a small word.
+        form = _VALUE_FORM_RE.search(_blank_spans(text, [(s, e) for _c, s, e in spans]))
+        if form:
+            value = form.group("v")
     return target, value
+
+
+_VALUE_FORM_RE = re.compile(
+    r"(?:\b(?:is|be)\s+(?:an?\s+)?(?:(?:non-?empty|valid)\s+)?"
+    r"(?:(?:integer|int|number|string|str|boolean|bool)\s+)?"
+    r"(?:(?:equal\s+to|==|=|of|with\s+(?:a\s+)?value(?:\s+of)?)\s*)?"
+    r"|\bwith\s+(?:a\s+)?value(?:\s+of)?\s+|(?:^|\s)(?:==|=)\s*)"
+    r"(?P<v>-?\d+(?:\.\d+)?)(?!\s*(?:ms|items?|entries|entry|elements?|records?|characters?|"
+    r"chars?|seconds?|s\b|%))(?![\w.%])",
+    re.IGNORECASE,
+)
 
 
 def rule_implies_equality(rule: str) -> bool:
@@ -616,6 +633,12 @@ _NUMBER_LIMIT_RE = re.compile(
     r"\s*(?P<n>" + _NUMBER + r")" + _NOT_A_UNIT,
     re.IGNORECASE,
 )
+# "must be an integer in 5-10", "in the range 1 to 100".
+_IN_RANGE_RE = re.compile(
+    r"\bin\s+(?:the\s+)?(?:range\s+(?:of\s+)?)?(?P<a>" + r"-?\d+(?:\.\d+)?" + r")\s*(?:-|–|to|\.\.)\s*"
+    r"(?P<b>" + r"-?\d+(?:\.\d+)?" + r")(?![\w.%])",
+    re.IGNORECASE,
+)
 _BETWEEN_RE = re.compile(
     r"\bbetween\s+(?P<a>" + _NUMBER + r")\s+and\s+(?P<b>" + _NUMBER + r")" + _NOT_A_UNIT,
     re.IGNORECASE,
@@ -658,8 +681,14 @@ def number_rule(rule: str) -> Optional[Dict[str, Any]]:
     match = _BETWEEN_RE.search(text)
     if match:
         low, high = float(match.group("a")), float(match.group("b"))
-        found = {"op": "between", "low": min(low, high), "high": max(low, high),
+        found = {"op": "between", "low": low, "high": high, "reversed": low > high,
                  "text": f"between {match.group('a')} and {match.group('b')}"}
+    if found is None:
+        match = _IN_RANGE_RE.search(text)
+        if match:
+            low, high = float(match.group("a")), float(match.group("b"))
+            found = {"op": "between", "low": low, "high": high, "reversed": low > high,
+                     "text": f"between {match.group('a')} and {match.group('b')}"}
     if found is None:
         match = _NUMBER_LIMIT_RE.search(text)
         if match:
@@ -691,7 +720,15 @@ def number_rule(rule: str) -> Optional[Dict[str, Any]]:
         return None
     found["field"] = field
     found["negated"] = bool(_NEGATED_TAIL_RE.search(_COUNT_VERB_TAIL_RE.sub("", left)))
+    if found["op"] == "between" and re.search(r"\binteger\b", left, re.IGNORECASE):
+        # "must be an integer in 5-10": a whole number in the range.
+        found["integer"] = True
+        found["text"] = "integer " + found["text"]
     return found
+
+
+# "between 10 and 1": written high to low, so it isn't a range Apitrek can read.
+RANGE_REVERSED_REASON = "The range is written high to low, so it wasn't checked."
 
 
 def number_matches(value: Any, rule: Dict[str, Any]) -> bool:
@@ -807,9 +844,14 @@ _TYPED_VALUE_RE = re.compile(
     r"(?:equal(?:s)?(?:\s+to)?|==|match(?:es|ing)?)",
     re.IGNORECASE,
 )
-# "Field 'id' type integer and value must equal …", "'id' integer type …".
+# "Field 'id' type integer and value must equal …", "'id' integer type …",
+# "is integer 1", "an integer with value 1", "integer postId 999".
 _TYPE_FORM_RE = re.compile(
-    r"\btype\s+(string|number|integer|boolean)\b|\b(string|number|integer|boolean)\s+type\b",
+    r"\btype\s+(string|number|integer|boolean)\b|\b(string|number|integer|boolean)\s+type\b"
+    r"|\b(string|number|integer|boolean)\s+(?:(?:equal\s+to|==|=|of|with\s+(?:a\s+)?value"
+    r"(?:\s+of)?)\s*)?-?\d"
+    r"|\b(string|number|integer|boolean)\s+['\"]?[A-Za-z_]\w*['\"]?\s+(?:(?:equal\s+to|==|=|of|"
+    r"with\s+(?:a\s+)?value(?:\s+of)?)\s*)?-?\d",
     re.IGNORECASE,
 )
 
@@ -822,7 +864,7 @@ def typed_value_word(rule: str) -> Optional[str]:
     if match:
         return match.group(1).lower()
     form = _TYPE_FORM_RE.search(text)
-    return (form.group(1) or form.group(2)).lower() if form else None
+    return next(g for g in form.groups() if g).lower() if form else None
 
 
 # A type word counts as used only when a type check really runs.
@@ -1472,6 +1514,15 @@ _PURPOSE_RE = re.compile(
 )
 
 
+# "…; any deviation should cause the test to fail": says what a failing
+# check means, not a failure scenario.
+_DEVIATION_RE = re.compile(
+    r"\s*[;,.]?\s*any\s+deviation\s+should\s+(?:cause\s+the\s+test\s+to\s+fail|fail\s+the\s+test)"
+    r"\s*\.?\s*$",
+    re.IGNORECASE,
+)
+
+
 def normalize_rule(rule: Any) -> str:
     """The one cleanup every rule gets before any parsing (runner, grounding
     and exports): Unicode hyphens and dashes become "-", non-breaking spaces
@@ -1483,6 +1534,7 @@ def normalize_rule(rule: Any) -> str:
     text = _SMART_SINGLE_RE.sub("'", text)
     text = _SMART_DOUBLE_RE.sub('"', text)
     text = _EXAMPLE_ASIDE_RE.sub("", text)
+    text = _DEVIATION_RE.sub("", text)
     return _PURPOSE_RE.sub("", text)
 
 
@@ -1649,10 +1701,16 @@ def content_type_matches(actual: Any, expected: str) -> bool:
 
 # --- "each item contains integer id" --------------------------------------------
 
+# Describing words before a field name ("non-empty", "valid", "required") add
+# their own check; they are never the field.
+_DESCRIBING = r"(?:non-?empty|valid|required|unique|positive|mandatory)"
 _EACH_FIELD_RE = re.compile(
     r"\s+(?:has|have|contains?|includes?|with)\s+(?:an?\s+)?(?:the\s+)?"
+    r"(?:" + _DESCRIBING + r"\s+)*"
     r"(?:(?:string|integer|number|boolean|array|object|numeric)\s+)?"
-    r"(?:(?:field|key|property)\s+)?['\"]?(?P<name>[A-Za-z_]\w*)['\"]?",
+    r"(?:(?:field|key|property)\s+)?['\"]?(?P<name>[A-Za-z_]\w*)['\"]?"
+    r"(?P<tail>\s+(?:(?:equal\s+to|==|=|of|with\s+(?:a\s+)?value(?:\s+of)?)\s*)?"
+    r"(?P<value>-?\d+(?:\.\d+)?)(?![\w.%]))?",
     re.IGNORECASE,
 )
 
@@ -1667,9 +1725,18 @@ def each_item_field(rule: str) -> Optional[str]:
     if not named:
         return None
     name = named.group("name")
-    if name.lower() in (_FILLER_NAMES | _QUANTIFIERS | {"type", "field", "key", "property"}):
+    # "body" is a real field of a list item (posts, comments), not "response body".
+    if name.lower() in ((_FILLER_NAMES - {"body"}) | _QUANTIFIERS | {"type", "field", "key", "property"}):
         return None
     return name
+
+
+def each_item_value(rule: str) -> Optional[str]:
+    """The value an "each item has postId 1" rule compares with, or None."""
+    text = str(rule)
+    match = _EACH_RE.search(text)
+    named = _EACH_FIELD_RE.match(text, match.end()) if match else None
+    return named.group("value") if named else None
 
 
 # "For every object in the array, the userId value must …": the name before
@@ -1799,6 +1866,11 @@ _PAIR_PATTERNS = (
     re.compile(r"^" + _PAIR_FIELD.format(n="f") + r"\s*(?::|\s+of\s+type|\s+as\s+an?)\s*(?P<t>"
                + _TYPE_NAME + r")$", re.IGNORECASE),
 )
+# "valid email": a field whose name says its format.
+_FIELD_FORMATS = {"email": "email", "url": "url", "uri": "url", "website": "url", "link": "url",
+                  "homepage": "url", "date": "date", "uuid": "uuid", "guid": "uuid"}
+_VALID_FIELD_PIECE_RE = re.compile(
+    r"^(?:an?\s+)?valid\s+['\"]?(?P<f>" + "|".join(_FIELD_FORMATS) + r")['\"]?$", re.IGNORECASE)
 # The list runs to the end of its sentence; anything after is left over.
 # "exactly"/"only" are not checked here, so they stay left over too.
 _PAIR_LIST_RE = re.compile(
@@ -1825,6 +1897,14 @@ def each_type_pairs(rule: str) -> Optional[List[Dict[str, Any]]]:
     for piece in _PAIR_SPLIT_RE.split(listed.group("list")):
         piece = piece.strip()
         if not piece:
+            continue
+        valid_field = _VALID_FIELD_PIECE_RE.match(piece)
+        if valid_field:
+            # "valid email", "a valid website": the field's own format.
+            fmt = format_rule(f"valid {_FIELD_FORMATS[valid_field.group('f').lower()]}",
+                              tuple(_TYPE_ALIASES))
+            pairs.append({"field": valid_field.group("f"), "type": None, "format": fmt,
+                          "non_empty": False})
             continue
         for pattern in _PAIR_PATTERNS:
             found = pattern.match(piece)
@@ -2123,7 +2203,11 @@ def leftover_text(rule: str, names: List[str], checked: Optional[str] = None) ->
     start = spans[0][0]
     while start > 0 and text[start - 1] == ".":
         start -= 1
-    shown = " ".join(text[start: spans[-1][1]].split())
+    end = spans[-1][1]
+    # "…&age=30": keep the number glued to the last word.
+    while end < len(text) and re.match(r"[\w=.%&/-]", text[end]):
+        end += 1
+    shown = " ".join(text[start: end].rstrip(".").split())
     if len(shown) > _LEFTOVER_LIMIT:
         shown = shown[:_LEFTOVER_LIMIT].rsplit(" ", 1)[0].rstrip(" ,.;:") + "…"
     return shown
