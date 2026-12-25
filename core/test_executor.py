@@ -76,6 +76,8 @@ from core.assertion_rules import (
     REQUEST_VALUE_REASON,
     ERROR_CODE_ON_CARD_REASON,
     MULTI_CASE_STATUS_REASON,
+    BOTH_STATUS_CODES_REASON,
+    asks_for_two_codes,
     codes_text,
     condition_skip_reason,
     body_text_rule,
@@ -209,6 +211,56 @@ _ABOUT_REPLY_RE = re.compile(
     r"\bfrom\s+(?:the\s+)?server\b|\breturned\s+(?:payload|body)\b",
     re.IGNORECASE,
 )
+# Round 10.1: a title whose subject is the reply and which says the reply is
+# abnormal ("Server sends duplicate keys in JSON", "Body comes back empty
+# with 200") — found from the title's shape, not only from a word list.
+_REPLY_SUBJECT_RE = re.compile(
+    r"^\W*(?:the\s+)?(?:api|server|backend|gateway|upstream|service|response|reply|body|payload|json)\b"
+    r"(?!\s+(?:status|time|code|headers?|latency)\b)",
+    re.IGNORECASE,
+)
+# "Body …", "Payload …", "JSON …" can be the request's body too: they count
+# only with a word that says the reply came back with it.
+_BODY_SUBJECT_RE = re.compile(r"^\W*(?:the\s+)?(?:body|payload|json)\b", re.IGNORECASE)
+_CAME_BACK_RE = re.compile(
+    r"\b(?:comes?\s+back|came\s+back|returned|contains?|has|have|includes?|from\s+the\s+server)\b",
+    re.IGNORECASE,
+)
+_ABNORMAL_REPLY_RE = re.compile(
+    r"\b(?:extra|unexpected|unknown|undocumented|additional|missing|without|lacks?|omit\w*|"
+    r"wrong|incorrect|invalid|instead\s+of|truncat\w*|partial|corrupt\w*|malformed|broken|"
+    r"empty|null|nan|duplicate\w*|plain[-\s]text|html|xml|error\s+page|garbage|inconsistent|"
+    r"mismatch\w*|schema\s+(?:change|breakage))\b",
+    re.IGNORECASE,
+)
+# "Server returns 404 for unknown user": the abnormal part is only a status.
+_VERB_CODE_RE = re.compile(
+    r"\b(?:returns?|responds?(?:\s+with)?|sends?|gives?|yields?)\s+(?:an?\s+|http\s+)?[1-5]\d\d\b",
+    re.IGNORECASE,
+)
+# About the request: its parts, the login it sends, the server rejecting or
+# handling it, or the abnormal word naming an input ("an error for an
+# invalid id").
+_ABOUT_REQUEST_RE = re.compile(
+    r"\b(?:query\s+(?:param\w*|string)|path\s+param\w*|request\s+(?:header|body|param\w*)|"
+    r"parameter|header\s+value|reject\w*|refus\w*|handl\w*|validat\w*|accept\w*|called|"
+    r"token|api\s+key|auth\w*|credential\w*)\b|"
+    r"\b(?:for|to)\s+(?:an?\s+|the\s+)?(?:extra|unexpected|unknown|additional|missing|wrong|"
+    r"incorrect|invalid|malformed|empty|null|duplicate\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def _reply_side_title(title: str) -> bool:
+    """True when the title says the reply itself is abnormal."""
+    title = title.strip()
+    if not (_REPLY_SUBJECT_RE.search(title) and _ABNORMAL_REPLY_RE.search(title)):
+        return False
+    if _VERB_CODE_RE.search(title) or _ABOUT_REQUEST_RE.search(title):
+        return False
+    return not _BODY_SUBJECT_RE.search(title) or bool(_CAME_BACK_RE.search(title))
+
+
 _MISSING_FIELD_TITLE_RE = re.compile(r"\bmissing\s+(?:mandatory|required)\s+field\b", re.IGNORECASE)
 _REPLY_TITLE_RE = re.compile(r"\b(?:response|schema)\b", re.IGNORECASE)
 MISBEHAVING_SERVER_REASON = (
@@ -231,9 +283,11 @@ def _needs_misbehaving_server(test_case: Dict[str, Any], expected_codes: List[in
         return True
     if _REPLY_SHAPE_RE.search(text) and _ABOUT_REPLY_RE.search(text):
         return True
+    title = str(test_case.get("title") or "")
+    if _reply_side_title(title):
+        return True
     # "Missing required field" is about the reply only when the title says
     # "response" or "schema" ("Missing required query parameter" is the request).
-    title = str(test_case.get("title") or "")
     return bool(_MISSING_FIELD_TITLE_RE.search(title) and _REPLY_TITLE_RE.search(title))
 
 
@@ -766,6 +820,8 @@ def _run_unguarded(
     # "200 on success; 401 on auth failure" — one run can't decide it. Read
     # before the failure wording: "400 for missing postId" is a second case.
     whole_status = status_code_rule(rule)
+    if asks_for_two_codes(rule):
+        return False, BOTH_STATUS_CODES_REASON, False
     if whole_status is not None and whole_status["multi_case"]:
         return False, MULTI_CASE_STATUS_REASON, False
 

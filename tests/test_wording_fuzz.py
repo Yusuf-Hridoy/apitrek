@@ -429,6 +429,41 @@ REQUEST_SIDE += [
     "Special characters in 'name'", "Null bytes in the query string",
     "Array value for a scalar parameter", "Boolean value for 'id'",
 ]
+# Round 10.1: the title says the reply itself is abnormal (found from the
+# title's shape), and request-side titles that start with "API" or "Server".
+RESPONSE_SIDE += [
+    "Server responds with an extra undocumented attribute", "API returns XML body instead of JSON",
+    "Body comes back empty with 200", "Response with id as a string instead of number",
+    "Server sends duplicate keys in JSON", "Gateway returns plain-text error page",
+    "Response contains NaN values",
+    "Backend returns a truncated list", "Upstream sends garbage instead of JSON",
+    "Service returns an HTML error page", "Payload contains duplicate ids",
+    "JSON has unexpected trailing data", "Reply lacks the 'email' field",
+    "Server omits the 'name' attribute", "API returns inconsistent field names",
+    "Response with broken UTF-8 encoding", "Server sends null for 'id'",
+    "Gateway returns empty payload", "Response with mismatched id types",
+    "API replies without the 'id' key", "Server sends partial JSON",
+    "The response contains undocumented fields", "Backend returns corrupted data",
+    "Service replies with malformed JSON", "Payload comes back with additional nested keys",
+    "Server responds with a duplicate 'id' key", "Upstream returns an unknown status field",
+]
+REQUEST_SIDE += [
+    "Server returns 404 for unknown user", "Server returns 400 for invalid id",
+    "Server returns 200 with user details", "API responds with 401 when token is missing",
+    "Response includes all expected fields", "Response time under 500 ms",
+    "Response status is 200 for valid id", "Response for a non-existent user",
+    "Send id as a string instead of number",
+    "API rejects an invalid id", "Server rejects a malformed JSON body",
+    "API handles a missing token", "API returns 422 for an invalid email",
+    "Server responds 400 to an empty name", "API rejects duplicate query parameter",
+    "Service rejects an unknown sort field", "API returns 400 for a missing 'name' field",
+    "API returns an error for an invalid id", "API with an invalid API key",
+    "Server with an expired or invalid token", "API called without authentication",
+    "API called with an empty Authorization header", "Body with an extra unknown field is rejected",
+    "JSON body missing the 'name' field", "Payload with invalid email is rejected",
+    "Response headers include Content-Type", "Response code is 200 for valid input",
+    "Server returns a 404 for a missing user", "API gives 400 for an invalid page size",
+]
 
 
 def _run_card(title, code):
@@ -470,7 +505,11 @@ USER = {"id": 1, "name": "a", "email": "a@b.co"}
 USER_URL = "https://x.io/users/1"
 STATUS_FORMS = ["Response status code is {c}", "Must return {c}", "Server returns {c}",
                 "Status {c} is returned", "Returns {c}", "The API must respond with {c}",
-                "Expect HTTP {c}", "Status code is {c}", "Expected HTTP {c}"]
+                "Expect HTTP {c}", "Status code is {c}", "Expected HTTP {c}",
+                # Round 10.1: plain status wording.
+                "HTTP status must equal {c}", "Expect a {c} status", "The request must succeed with {c}",
+                "Status code equals {c}", "The call must come back with {c}", "Expects {c}",
+                "Status must be equal to {c}", "Expected a {c} status code"]
 STATUS_CONTEXT = [
     "for scenario: Create a new user", "for scenario: Conditional GET with ETag caching",
     "for valid POST bodies", "for matching ETag", "when a user is created",
@@ -648,6 +687,8 @@ COMBINED_PARTS = {
         lambda b, h, s: ({**b, "extra": 1}, h, s),
 }
 JOINERS = [" and ", "; ", ", "]
+TWO_CODES_REASON = ("This rule asks for two different status codes at once, "
+                    "so one reply can't meet it.")
 
 
 def _drop(body, key):
@@ -666,6 +707,29 @@ def test_combined_rules():
         for broken_part in (first, second):
             body, hdrs, status = COMBINED_PARTS[broken_part](dict(COMBINED_BODY), dict(headers), 200)
             tally.bad(rule, verdict(rule, body, status, hdrs), f"{broken_part} false")
+    # Round 10.1: two status clauses with different codes ask for both at
+    # once; "or" keeps the "either" meaning.
+    for (first, second), joiner, form in itertools.product(
+            ((200, 201), (201, 200), (200, 404), (204, 200)),
+            (" and ", " and also ", "; ", " as well as "),
+            ("status code is {c}", "the response status must be {c}", "HTTP status equals {c}")):
+        rule = form.format(c=first) + joiner + form.format(c=second)
+        for status in (first, second, 500):
+            tally.rules += 1
+            ok, detail, verifiable = _run_assertion_rule(
+                rule, dict(COMBINED_BODY), status, dict(headers), assertion_card=True,
+                request_url="https://x.io/r")
+            got = ("PASS" if ok else "FAIL") if verifiable else "NV"
+            tally.counts[got] += 1
+            if got != "NV" or detail != TWO_CODES_REASON:
+                tally.wrong["P1" if got == "FAIL" else "P2"].append(f"{rule} [got {status}: {detail}]")
+    for codes in ((200, 201), (200, 404)):
+        rule = f"status code is {codes[0]} or {codes[1]}"
+        for status in codes:
+            tally.rules += 1
+            tally.good(rule, verdict(rule, dict(COMBINED_BODY), status, dict(headers)))
+        tally.rules += 1
+        tally.bad(rule, verdict(rule, dict(COMBINED_BODY), 500, dict(headers)), "status")
     tally.finish()
 
 

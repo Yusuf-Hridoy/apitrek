@@ -38,6 +38,8 @@ from core.assertion_rules import (
     AMBIGUOUS_COMPOUND_REASON,
     EMPTY_LIST_REASON,
     MULTI_CASE_STATUS_REASON,
+    BOTH_STATUS_CODES_REASON,
+    asks_for_two_codes,
     NO_LIST_REASON,
     REQUEST_URL_REASON,
     REQUEST_VALUE_REASON,
@@ -184,6 +186,8 @@ def _plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str],
     if inline is not None:
         return {"skip": inline}
     whole = status_code_rule(text)
+    if asks_for_two_codes(text):
+        return {"skip": BOTH_STATUS_CODES_REASON}
     if whole is not None and whole["multi_case"]:
         return {"skip": MULTI_CASE_STATUS_REASON}
     scenario = failure_scenario_reason(text, assertion_card)

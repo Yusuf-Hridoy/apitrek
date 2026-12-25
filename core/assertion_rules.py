@@ -1016,13 +1016,15 @@ _CODE_LIST = (
 )
 _STATUS_WORD = (
     r"(?:\b(?:return(?:s|ed|ing)?|respond(?:s|ed|ing)?\s+with|responses?\s+(?:is|of)|"
-    r"status(?:[ _-]?codes?)?|http|codes?|repl(?:y|ies)\s+(?:is|with|of))"
+    r"status(?:[ _-]?codes?)?|http|codes?|repl(?:y|ies)\s+(?:is|with|of)|"
+    # Round 10.1: "must succeed with 200", "must come back with 200".
+    r"succeed(?:s|ed)?\s+with|c(?:ome|omes|ame)\s+back\s+with)"
     # "Expected 429 once threshold exceeded": a rule that starts with "Expect".
     r"|^\s*expect(?:s|ed)?\b)"
 )
 _STATUS_FILLER = (
     r"(?:\s*(?:[=:]+|\b(?:is|are|be|must|should|shall|will|of|with|a|an|the|one|"
-    r"either|equal|equals|to|http|status|code|exactly|always|only)\b))*"
+    r"either|equal|equals|to|http|status|code|exactly|always|only|expect(?:s|ed)?)\b))*"
 )
 _STATUS_PHRASE_RE = re.compile(
     _STATUS_WORD + _STATUS_FILLER + r"\s*" + _CODE_LIST, re.IGNORECASE
@@ -1061,6 +1063,15 @@ _NEGATED_STATUS_RE = re.compile(
 MULTI_CASE_STATUS_REASON = (
     "This rule describes different results for different cases, "
     "so one run can't check it."
+)
+BOTH_STATUS_CODES_REASON = (
+    "This rule asks for two different status codes at once, so one reply can't meet it."
+)
+# What may sit between two status clauses that are both asked for: "and",
+# "and also", ";", "as well as" (then "the", "response", …).
+_BOTH_STATUS_JOIN_RE = re.compile(
+    r"^\s*,?\s*(?:and(?:\s+also)?|;|as\s+well\s+as)(?:\s+(?:the|a|an|response|http))*\s*$",
+    re.IGNORECASE,
 )
 
 
@@ -1115,6 +1126,29 @@ def status_code_rule(rule: str) -> Optional[Dict[str, Any]]:
         return None
     multi_case = len(codes) > 1 and bool(";" in text or _CONDITION_RE.search(text))
     return {"codes": codes, "multi_case": multi_case}
+
+
+def asks_for_two_codes(rule: str) -> bool:
+    """True for "status code is 200 and status code is 201": two status
+    clauses joined by "and" (or "and also", ";", "as well as"), each with
+    one code, the codes different. "200 or 201" is either code; a clause
+    with its own case ("200 for valid … and 400 for …") is multi-case."""
+    text = _blank_pattern(str(rule), _URL_RE)
+    if _CONDITION_RE.search(text):
+        return False
+    matches = list(_STATUS_PHRASE_RE.finditer(text))
+    if len(matches) < 2:
+        return False
+    codes = []
+    for match in matches:
+        tokens = _CODE_TOKEN_IN_LIST_RE.findall(match.group("codes"))
+        if len(tokens) != 1:
+            return False
+        codes.append(_code_value(tokens[0]))
+    for first, second in zip(matches, matches[1:]):
+        if not _BOTH_STATUS_JOIN_RE.match(text[first.end():second.start()]):
+            return False
+    return len(set(codes)) > 1
 
 
 # "no 429 Too Many Requests response", "No 5xx errors", "no server errors".
@@ -2219,6 +2253,9 @@ _STOP_WORDS = {
 }
 _KIND_WORDS = {
     "status": {"respond", "responds", "responded", "codes", "either", "or", "one", "exactly",
+               # round 10.1: plain status wording
+               "equal", "equals", "expect", "expects", "succeed", "succeeds", "succeeded",
+               "come", "comes", "came", "back",
                "only", "not", "never", "no", "errors", "error", "replies", "ever", "shouldn't",
                "mustn't", "won't", "doesn't", "don't", "cannot", "can't"},
     "type": {"string", "strings", "number", "numbers", "integer", "integers", "boolean",
@@ -2471,6 +2508,8 @@ def rule_skip_reason(rule: str, assertion_card: bool) -> Optional[str]:
     if reason:
         return reason
     parsed = status_code_rule(text)
+    if asks_for_two_codes(text):
+        return BOTH_STATUS_CODES_REASON
     if parsed and parsed["multi_case"]:
         return MULTI_CASE_STATUS_REASON
     if split_rule(text) is None:

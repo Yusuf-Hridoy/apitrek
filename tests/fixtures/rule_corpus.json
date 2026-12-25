@@ -7332,5 +7332,380 @@
     "request_url": "https://x.io/users/1",
     "expected": "pass",
     "note": "round 10: F11 a comma joins two field checks"
+  },
+  {
+    "rule": "HTTP status must equal 200",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10.1 #2: plain status wording"
+  },
+  {
+    "rule": "HTTP status must equal 304",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "fail",
+    "note": "round 10.1 #2: plain status wording"
+  },
+  {
+    "rule": "Expect a 200 status",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10.1 #2: plain status wording"
+  },
+  {
+    "rule": "Expect a 201 status",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "fail",
+    "note": "round 10.1 #2: plain status wording"
+  },
+  {
+    "rule": "The request must succeed with 200",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10.1 #2: plain status wording"
+  },
+  {
+    "rule": "status code is 200 and status code is 201",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10.1 #3: two codes at once vs either"
+  },
+  {
+    "rule": "status code is 200 or 201",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10.1 #3: two codes at once vs either"
+  },
+  {
+    "rule": "status code is 200 or 404",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10.1 #3: two codes at once vs either"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Server responds with an extra undocumented attribute",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {},
+    "expected": "not_verifiable",
+    "note": "round 10.1 #1: reply-side card needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "API returns XML body instead of JSON",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {},
+    "expected": "not_verifiable",
+    "note": "round 10.1 #1: reply-side card needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Body comes back empty with 200",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {},
+    "expected": "not_verifiable",
+    "note": "round 10.1 #1: reply-side card needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Response with id as a string instead of number",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {},
+    "expected": "not_verifiable",
+    "note": "round 10.1 #1: reply-side card needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Server sends duplicate keys in JSON",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {},
+    "expected": "not_verifiable",
+    "note": "round 10.1 #1: reply-side card needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Gateway returns plain-text error page",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {},
+    "expected": "not_verifiable",
+    "note": "round 10.1 #1: reply-side card needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Response contains NaN values",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {},
+    "body": {},
+    "expected": "not_verifiable",
+    "note": "round 10.1 #1: reply-side card needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Server returns 404 for unknown user",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 10.1 #1: request-side card still runs"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Server returns 400 for invalid id",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 10.1 #1: request-side card still runs"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Server returns 200 with user details",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 10.1 #1: request-side card still runs"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "API responds with 401 when token is missing",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 10.1 #1: request-side card still runs"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Response includes all expected fields",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 10.1 #1: request-side card still runs"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Response time under 500 ms",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 10.1 #1: request-side card still runs"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Response status is 200 for valid id",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 10.1 #1: request-side card still runs"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Response for a non-existent user",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 10.1 #1: request-side card still runs"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Request with extra query parameter",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 10.1 #1: request-side card still runs"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Send id as a string instead of number",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {},
+    "body": {},
+    "expected": "pass",
+    "note": "round 10.1 #1: request-side card still runs"
   }
 ]
