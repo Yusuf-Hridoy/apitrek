@@ -22,6 +22,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import pytest
+
+from core.assertion_rules import KEY_SET_CONTRADICTS_REASON
 import requests
 from fastapi.testclient import TestClient
 
@@ -218,8 +220,9 @@ def test_exactly_is_not_a_field_and_the_checked_text_is_true():
     ok, detail, verifiable = check(rule, POSTS, card=False)
     assert (ok, verifiable) == (False, False)
     assert "field 'exactly'" not in detail
-    assert ("Checked: all 2 items: userId integer, id integer, title non-empty string, "
-            "body non-empty string.") in detail
+    # Round 10: "exactly the fields" with "additional fields are allowed"
+    # says both, so the key-set reader names that.
+    assert KEY_SET_CONTRADICTS_REASON in detail
 
 
 # --- 6 ---------------------------------------------------------------------------------

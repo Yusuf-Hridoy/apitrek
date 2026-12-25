@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from core.assertion_rules import (
     NOTHING_TO_CHECK_REASON,
     borrowed_value_reason,
+    without_scenario_label,
     case_has_nothing_to_check,
 )
 from core.test_executor import (
@@ -86,7 +87,8 @@ def _allowed_statuses(status_code: Any) -> Optional[List[int]]:
     return None
 
 
-def _build_test_script(expected: Dict[str, Any], request_url: str, stability: Any = None) -> List[str]:
+def _build_test_script(expected: Dict[str, Any], request_url: str, stability: Any = None,
+                       request_method: Optional[str] = None) -> List[str]:
     """Generate Postman test-script lines from expected assertions."""
     lines: List[str] = []
     status_code = expected.get("status_code")
@@ -112,7 +114,8 @@ def _build_test_script(expected: Dict[str, Any], request_url: str, stability: An
     # a skipped test with the reason; the others run the same checks.
     evaluator = True
     for rule in expected.get("validation_rules") or []:
-        plan = plan_rule(rule, assertion_card=False, request_url=request_url, stability=stability)
+        plan = plan_rule(rule, assertion_card=False, request_url=request_url, stability=stability,
+                         request_method=request_method)
         if "skip" in plan:
             lines.append(f'pm.test.skip({json.dumps(f"[NOT CHECKED] {rule} — {plan['skip']}")}, function () {{}});')
         else:
@@ -148,20 +151,21 @@ def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method
         script_lines = [
             f'pm.test.skip({json.dumps(f"[SKIPPED] {title}")}, function () {{}});',
         ]
-    elif case_has_nothing_to_check(case):
-        script_lines = [
-            f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {NOTHING_TO_CHECK_REASON}")}, function () {{}});',
-        ]
     elif card_skip_reason(case, default_endpoint, default_method, sample_etag):
         # Needs review in Apitrek before any reply is read (load test,
         # misbehaving server, its own made-up login header, ...). The
-        # caller sets the case's category from its section.
+        # caller sets the case's category from its section. Read before
+        # "nothing to check", as in the app.
         reason = card_skip_reason(case, default_endpoint, default_method, sample_etag)
         script_lines = [
             f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {reason}")}, function () {{}});',
         ]
+    elif case_has_nothing_to_check(case):
+        script_lines = [
+            f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {NOTHING_TO_CHECK_REASON}")}, function () {{}});',
+        ]
     else:
-        script_lines = _build_test_script(expected, endpoint, stability)
+        script_lines = _build_test_script(expected, endpoint, stability, request_method=method)
         if expects_only_5xx(case):
             # As in the app: only a 5xx reply can show this; a healthy reply
             # is a skip, never a failure.
@@ -212,8 +216,10 @@ def _build_assertion_item(assertion: Dict[str, Any], endpoint: str, method: str,
     # The same reading as the live runner on an assertion card.
     # The guards run on the fetched sample, as in the app.
     reply = {"body": sample, "status": 200, "headers": {}} if sample is not None else None
-    plan = plan_rule(rule, assertion_card=True, request_url=endpoint, stability=stability,
-                     reply=reply)
+    # The scenario label names the normal request (as in the app).
+    checked_rule = without_scenario_label(rule) if assertion.get("same_request_as") else rule
+    plan = plan_rule(checked_rule, assertion_card=True, request_url=endpoint, stability=stability,
+                     reply=reply, request_method=method)
     skip_reason = plan.get("skip")
     if assertion.get("uses_request_of"):
         skip_reason = borrowed_value_reason(assertion["uses_request_of"])

@@ -76,6 +76,7 @@ def _cases_for_db(result: Dict[str, Any]) -> list:
                 "grounding": assertion.get("grounding"),
                 "stability": assertion.get("stability"),
                 "uses_request_of": assertion.get("uses_request_of"),
+                "same_request_as": assertion.get("same_request_as"),
             },
             "severity": assertion.get("severity"),
             "grounded": assertion.get("grounded", False),
@@ -294,7 +295,7 @@ def _generate_tests(request: Request, response: Response, payload: GenerateReque
 
     # An assertion whose value only one test case's request sends can't be
     # checked on the normal run (it would fail falsely); flag it.
-    flag_borrowed_values(result, endpoint, payload.headers, payload.request_body)
+    flag_borrowed_values(result, endpoint, payload.headers, payload.request_body, method=method)
 
     # expose the fetched response so exporters can build schema-driven assertions
     if sample_response is not None:

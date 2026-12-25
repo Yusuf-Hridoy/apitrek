@@ -805,9 +805,24 @@ _REQUEST_REF_RE = re.compile(
     r"(?P<where>path|url|route|query(?:\s+string)?|request)\b"
     r"|\b(?:equal(?:s)?(?:\s+to)?|==|match(?:es|ing)?|same\s+as)\s+the\s+request's\s+(?P<desc2>[\w-]+)"
     # "integer userId matching request": the value sent in the request.
-    r"|\bmatch(?:es|ing)?\s+(?:the\s+)?(?P<plain>request)\b",
+    r"|\bmatch(?:es|ing)?\s+(?:the\s+)?(?P<plain>request)\b"
+    # "postId equal to the queried value": the query parameter of that name.
+    r"|\b(?:equal(?:s)?(?:\s+to)?|==|match(?:es|ing)?|same\s+as)\s+the\s+(?P<queried>queried|requested)\s+"
+    r"(?:value|id|parameter)\b",
     re.IGNORECASE,
 )
+# The field before "equal to the queried value".
+_QUERIED_FIELD_RE = re.compile(
+    r"\b(?:have|has|with|where)\s+['\"]?(?P<field>[A-Za-z_][\w.]*)['\"]?\s+"
+    r"(?:equal(?:s)?(?:\s+to)?|==|match(?:es|ing)?|same\s+as)\s+the\s+(?:queried|requested)\s+"
+    r"(?:value|id|parameter)\b",
+    re.IGNORECASE)
+
+
+def queried_value_field(rule: str) -> Optional[str]:
+    """"postId" for "objects must have postId equal to the queried value"."""
+    match = _QUERIED_FIELD_RE.search(str(rule))
+    return match.group("field") if match else None
 
 REQUEST_VALUE_REASON = "Compares with a value from the request, which Apitrek couldn't read here."
 
@@ -822,6 +837,8 @@ def request_value_reference(rule: str) -> Optional[Dict[str, str]]:
         return {"where": "request", "desc": match.group("desc2").lower()}
     if match.group("plain"):
         return {"where": "request", "desc": ""}
+    if match.group("queried"):
+        return {"where": "query", "desc": ""}
     where = match.group("where").lower()
     if where in ("url", "route"):
         where = "path"
@@ -1062,6 +1079,11 @@ def _status_codes(text: str, pattern) -> List[Any]:
     return codes
 
 
+_SECOND_CASE_CODE_RE = re.compile(
+    r"(?:\band|\bbut|,|;)\s+(?:an?\s+)?(?:HTTP\s+)?([1-5]\d\d)\s+(?:for|when|if|on|otherwise)\b",
+    re.IGNORECASE)
+
+
 def status_code_rule(rule: str) -> Optional[Dict[str, Any]]:
     """Read a rule as a status-code expectation, or return None.
 
@@ -1080,6 +1102,12 @@ def status_code_rule(rule: str) -> Optional[Dict[str, Any]]:
     if codes:
         # "and 4xx/5xx for invalid inputs": a class is a status on its own.
         for token in _BARE_CLASS_RE.findall(text):
+            code = _code_value(token)
+            if code not in codes:
+                codes.append(code)
+        # "200 for valid postId values and 400 for malformed …": a second
+        # code with its own case.
+        for token in _SECOND_CASE_CODE_RE.findall(text):
             code = _code_value(token)
             if code not in codes:
                 codes.append(code)
@@ -1131,6 +1159,82 @@ ERROR_CODE_ON_CARD_REASON = (
     "This rule is about a request the normal run didn't send (it expects {codes}). "
     "Run a test that sends that request to check it."
 )
+LOAD_TEST_REASON = (
+    "This test needs many requests or a slow reply, and Apitrek sends one request "
+    "per test. Check it with a load tool."
+)
+
+
+# --- what a status rule is about -------------------------------------------------
+
+# A method written in capitals names the request: "POST must return 201".
+_HTTP_METHOD_RE = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b")
+# "Under a burst of 100 requests", "for 50 concurrent calls": many requests.
+_MANY_REQUESTS_LOAD_RE = re.compile(
+    r"\bburst|\bconcurren|\bparallel\b|\bflood|\brapid|\bunder\s+(?:heavy\s+)?load\b|"
+    r"\b\d+\s+(?:\w+\s+){0,2}?(?:requests|calls)\b|\bmany\s+(?:requests|calls)\b",
+    re.IGNORECASE,
+)
+# "Returns 201 when a user is created", "If the resource is unchanged the
+# server returns 304": a condition on the request.
+_REQUEST_CONDITION_CLAUSE_RE = re.compile(
+    r"\b(?P<lead>when|whenever|if|unless)\s+(?P<clause>[^,;]*\S)", re.IGNORECASE)
+_CLAUSE_SUBJECT_TAIL_RE = re.compile(
+    r"(?:,|\s)+(?:then\s+)?(?:the\s+)?(?:server|api|endpoint|service|it|response)?\s*$",
+    re.IGNORECASE)
+
+
+def status_not_sent_reason(rule: str, codes: List[Any]) -> str:
+    """Why a status rule about another request can't be judged on this run:
+    the load-tool message for many requests, else "didn't send"."""
+    if _MANY_REQUESTS_LOAD_RE.search(_blank_pattern(str(rule), _REASON_RE)):
+        return LOAD_TEST_REASON
+    return ERROR_CODE_ON_CARD_REASON.format(codes=codes_text(codes))
+
+
+def status_scope_reason(rule: str, names: List[Any], codes: List[Any], assertion_card: bool,
+                        request_method: Optional[str] = None) -> Optional[str]:
+    """Why a status check that ran doesn't answer the rule, or None.
+
+    - The rule names another method ("POST must return 201" on a GET run).
+    - On the normal run (an assertion card), any word beyond the status
+      phrase: "for matching ETag", "for scenario: Create a user", "when a user
+      is created" describe a request the run didn't send.
+    """
+    text = str(rule)
+    method = str(request_method or "GET").upper()
+    named = set(_HTTP_METHOD_RE.findall(_blank_pattern(text, _URL_RE)))
+    if named and method not in named:
+        return status_not_sent_reason(text, codes)
+    if not assertion_card or leftover_text(text, names, "status", strict=True) is None:
+        return None
+    if leftover_text(text, names, "status") is not None:
+        # Already left over without the case clause ("for any ID within
+        # 1-10"): the caller's "Not checked" message says more.
+        return None
+    if _MANY_REQUESTS_LOAD_RE.search(_blank_pattern(text, _REASON_RE)):
+        return LOAD_TEST_REASON
+    condition = _REQUEST_CONDITION_CLAUSE_RE.search(_blank_pattern(text, _URL_RE))
+    if condition:
+        clause = condition.group("clause")
+        verdict = _STATUS_PHRASE_RE.search(clause) or _VERDICT_RE.search(clause)
+        if verdict:
+            clause = clause[: verdict.start()]
+        clause = _CLAUSE_SUBJECT_TAIL_RE.sub("", clause)
+        if clause.strip():
+            return _conditional_reason(condition.group("lead").lower(), clause)
+    return status_not_sent_reason(text, codes)
+
+
+# "Response status code is 200 for scenario: Valid GET request": the label of
+# the test case the assertion came from.
+_SCENARIO_LABEL_RE = re.compile(r"\s+for\s+scenario:.*$", re.IGNORECASE | re.DOTALL)
+
+
+def without_scenario_label(rule: str) -> str:
+    """The rule without its "for scenario: <title>" label (used when that
+    test case sends the normal request)."""
+    return _SCENARIO_LABEL_RE.sub("", str(rule))
 
 
 # --- leading status conditions -----------------------------------------------
@@ -1350,7 +1454,8 @@ AMBIGUOUS_COMPOUND_REASON = (
     "belongs to which field, so it wasn't checked."
 )
 
-_AND_RE = re.compile(r"\s+and\s+", re.IGNORECASE)
+# "'a' must be X and 'b' must be Y", "'a' must be X, 'b' must be Y".
+_AND_RE = re.compile(r"\s*,\s*(?:and\s+)?|\s+and\s+", re.IGNORECASE)
 _CLAUSE_VERB_RE = re.compile(r"\b(?:must|should|is|are|be|has|have|contains?|equals?)\b", re.IGNORECASE)
 
 
@@ -1401,7 +1506,7 @@ def _field_tokens(part: str) -> List[str]:
 
 
 def _split_on_and(part: str) -> Optional[List[str]]:
-    """Split "'a' must be X and 'b' must be Y" into its two checks, or None."""
+    """Split "'a' must be X and 'b' must be Y" (or ", ") into its two checks, or None."""
     for match in _AND_RE.finditer(part):
         left, right = part[: match.start()], part[match.end():]
         if (_QUOTED_RE.search(left) and _QUOTED_RE.search(right)
@@ -1533,7 +1638,8 @@ _PURPOSE_RE = re.compile(
 # "…; any deviation should cause the test to fail": says what a failing
 # check means, not a failure scenario.
 _DEVIATION_RE = re.compile(
-    r"\s*[;,.]?\s*any\s+deviation\s+should\s+(?:cause\s+the\s+test\s+to\s+fail|fail\s+the\s+test)"
+    r"\s*[;,.]?\s*any\s+deviation\s+(?:should\s+(?:cause\s+the\s+test\s+to\s+fail|fail\s+the\s+test)|"
+    r"(?:is|counts\s+as|means)\s+(?:a\s+)?(?:test\s+)?failure)"
     r"\s*\.?\s*$",
     re.IGNORECASE,
 )
@@ -1661,6 +1767,86 @@ def keys_rule(rule: str) -> Optional[Dict[str, Any]]:
     if field is None and left.strip() and not _TOP_LEVEL_SUBJECT_RE.match(left):
         return None
     return {"field": field, "names": names, "exact": exact}
+
+
+# --- "exactly / only the fields a, b" on an object or every item ----------------------
+
+_KEY_NOUN = r"(?:fields?|keys?|properties|attributes)"
+_KEY_SET_RE = re.compile(
+    r"(?:\b(?:exactly|only)\s+(?:(?:the|these|following)\s+)*" + _KEY_NOUN + r"\s*:?\s*(?P<a>.+?)"
+    r"|\b(?:the\s+)?" + _KEY_NOUN + r"\s*:?\s*(?P<b>.+?)\s*,?\s+and\s+"
+    r"(?:nothing\s+else|no\s+other\s+" + _KEY_NOUN + r")"
+    r"|\bno\s+other\s+" + _KEY_NOUN + r"\s+(?:than|besides|except)\s+(?P<c>.+?))"
+    r"\s*\.?\s*$",
+    re.IGNORECASE,
+)
+_KEY_SET_ITEM_RE = re.compile(
+    r"^['\"]?(?P<name>[A-Za-z_]\w*)['\"]?(?:\s*\(\s*(?P<type>[A-Za-z]+)\s*\))?$")
+_KEY_SET_TYPES = {"int": "integer", "integer": "integer", "str": "string", "string": "string",
+                  "number": "number", "float": "number", "double": "number", "decimal": "number",
+                  "bool": "boolean", "boolean": "boolean", "array": "array", "list": "array",
+                  "object": "object"}
+# The words a key-set rule may open with: "Response (body) must be a (JSON)
+# array where each item contains", "the response object has", "every object
+# must have".
+_KEY_SET_LEAD_WORDS = {
+    "response", "body", "json", "the", "a", "an", "must", "should", "shall", "will", "be", "is",
+    "are", "array", "list", "where", "in", "which", "each", "every", "all", "item", "items",
+    "element", "elements", "object", "objects", "entry", "entries", "record", "records",
+    "contain", "contains", "include", "includes", "have", "has", "of", "with", "returned",
+    "reply", "payload", "data",
+}
+_KEY_SET_EACH_RE = re.compile(
+    r"\b(?:array|list|each|every|all)\b|\b(?:items|elements|objects|entries|records)\b",
+    re.IGNORECASE)
+# "…; additional fields are allowed": the rule says both.
+_KEY_SET_OPEN_RE = re.compile(
+    r"\b(?:additional|other|extra|more)\s+" + _KEY_NOUN + r"\s+(?:are|is|may\s+be)\s+"
+    r"(?:allowed|permitted|fine|ok(?:ay)?|accepted|optional)\b"
+    r"|\bmay\s+(?:also\s+)?(?:contain|include|have)\s+(?:other|additional|extra|more)\b",
+    re.IGNORECASE)
+KEY_SET_CONTRADICTS_REASON = (
+    "This rule asks for exactly these fields and also allows others, so it needs a manual look."
+)
+
+
+def key_set_rule(rule: str) -> Optional[Dict[str, Any]]:
+    """{"names", "types", "each"} for "each item contains exactly the fields
+    id (integer) and name (string)", "the response must contain the fields
+    id, name and nothing else"; {"contradicts": True} when the rule also
+    allows other fields. None for anything else, and for an object rule
+    without types that ``keys_rule`` already reads ("only the keys a, b")."""
+    text = str(rule)
+    if _KEY_SET_OPEN_RE.search(text) and re.search(r"\b(?:exactly|only)\b", text, re.IGNORECASE):
+        return {"contradicts": True}
+    match = _KEY_SET_RE.search(text)
+    if not match:
+        return None
+    listed = match.group("a") or match.group("b") or match.group("c") or ""
+    lead = text[: match.start()]
+    words = [w.lower() for w in re.findall(r"[A-Za-z_]\w*", lead)]
+    if any(w not in _KEY_SET_LEAD_WORDS for w in words):
+        return None
+    names: List[str] = []
+    types: Dict[str, str] = {}
+    for token in re.split(r"\s*(?:,|;|&|\band\b)\s*", listed.strip().rstrip(".")):
+        if not token:
+            continue
+        item = _KEY_SET_ITEM_RE.match(token.strip())
+        if not item:
+            return None
+        names.append(item.group("name"))
+        if item.group("type"):
+            kind = _KEY_SET_TYPES.get(item.group("type").lower())
+            if kind is None:
+                return None
+            types[item.group("name")] = kind
+    if not names:
+        return None
+    each = bool(_KEY_SET_EACH_RE.search(lead))
+    if not each and not types and keys_rule(text) is not None:
+        return None
+    return {"names": names, "types": types, "each": each}
 
 
 # --- "response is a JSON array" ---------------------------------------------------
@@ -2075,7 +2261,8 @@ _KIND_WORDS = {
     "numeric_string": {"numeric", "string"},
     "path_only": set(),
     "header": {"header", "headers"},
-    "request_ref": {"path", "query", "supplied", "provided", "passed", "sent", "used",
+    "request_ref": {"path", "query", "supplied", "provided", "passed", "sent", "used", "queried",
+                    "requested", "parameter",
                     "specified", "url", "route", "id", "numeric", "number", "same",
                     "match", "matches", "equal", "equals", "string"},
     "keys": {"only", "exactly", "keys", "fields", "properties", "all", "top-level",
@@ -2157,12 +2344,15 @@ def rule_kinds(rule: str) -> set:
     return kinds
 
 
-def leftover_text(rule: str, names: List[str], checked: Optional[str] = None) -> Optional[str]:
+def leftover_text(rule: str, names: List[str], checked: Optional[str] = None,
+                  strict: bool = False) -> Optional[str]:
     """The words of ``rule`` no handler used, as written (first to last), or
     None when every meaningful word was used. ``names`` are the field names
     and values the check used. ``checked`` is "status" when only the status
     was checked (field words then don't count as used) or "field" when a
-    field was checked (status words then don't count)."""
+    field was checked (status words then don't count). ``strict`` (the
+    normal run): a case clause after a status ("for matching ETag") is left
+    over too, since the run didn't send that case."""
     text = str(rule)
     # A quoted name or value counts as used only when the check used it
     # ("matching 'application/json'" that was never compared is left over).
@@ -2183,7 +2373,7 @@ def leftover_text(rule: str, names: List[str], checked: Optional[str] = None) ->
         kinds &= {"status"}
     elif checked == "field":
         kinds -= {"status"}
-    if "status" in kinds:
+    if "status" in kinds and not strict:
         # "must return 404 when the user does not exist", "for an existing
         # user": the clause describes the request that was sent. A clause
         # about many requests ("for any ID within 1-10") is not covered.

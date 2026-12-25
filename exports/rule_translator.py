@@ -37,7 +37,6 @@ from core.assertion_rules import (
     late_condition_reason,
     AMBIGUOUS_COMPOUND_REASON,
     EMPTY_LIST_REASON,
-    ERROR_CODE_ON_CARD_REASON,
     MULTI_CASE_STATUS_REASON,
     NO_LIST_REASON,
     REQUEST_URL_REASON,
@@ -48,7 +47,6 @@ from core.assertion_rules import (
     _conditional_reason,
     bad_input_reason,
     body_text_rule,
-    codes_text,
     condition_skip_reason,
     contains_rule,
     content_type_rule,
@@ -63,6 +61,11 @@ from core.assertion_rules import (
     json_shape_rule,
     keys_rule,
     leftover_text,
+    queried_value_field,
+    KEY_SET_CONTRADICTS_REASON,
+    key_set_rule,
+    status_not_sent_reason,
+    status_scope_reason,
     negated_status_codes,
     normalize_rule,
     number_rule,
@@ -107,7 +110,8 @@ def _leftover_reason(leftover: str) -> str:
 # --- planning -------------------------------------------------------------------
 
 def plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str] = None,
-              stability: Optional[dict] = None, reply: Optional[dict] = None) -> Dict[str, Any]:
+              stability: Optional[dict] = None, reply: Optional[dict] = None,
+              request_method: Optional[str] = None) -> Dict[str, Any]:
     """The checks a rule needs, in the live checker's reading (see module doc).
 
     ``stability`` (the repeat-call comparison) marks a field that was missing
@@ -118,10 +122,13 @@ def plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str] = None
     safety guards run exactly as in the app; when a guard would make the
     rule Needs review, the export skips with the same message. Without a
     reply, a number or type word whose change doesn't change the checks is
-    reported as not checked (the same idea, read from the plan)."""
-    plan = _plan_rule(rule, assertion_card, request_url)
+    reported as not checked (the same idea, read from the plan).
+
+    ``request_method`` is the method the test sends (GET when not given):
+    a status rule for another method is skipped, as in the app."""
+    plan = _plan_rule(rule, assertion_card, request_url, request_method)
     if "parts" in plan:
-        reason = _guard_skip(rule, plan, assertion_card, request_url, reply)
+        reason = _guard_skip(rule, plan, assertion_card, request_url, reply, request_method)
         if reason is not None:
             return {"skip": reason}
     if stability and stability.get("ran") and "parts" in plan:
@@ -133,14 +140,17 @@ def plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str] = None
 
 
 def _guard_skip(rule: Any, plan: Dict[str, Any], assertion_card: bool,
-                request_url: Optional[str], reply: Optional[dict]) -> Optional[str]:
+                request_url: Optional[str], reply: Optional[dict],
+                request_method: Optional[str] = None) -> Optional[str]:
     """The live safety guards' message for this rule, or None."""
     from core.test_executor import guard_mutations, guard_reason
     if reply is not None:
         return guard_reason(rule, reply.get("body"), reply.get("status", 200),
-                            reply.get("headers") or {}, assertion_card, request_url)
+                            reply.get("headers") or {}, assertion_card, request_url,
+                            request_method)
     for word, mutated in guard_mutations(str(rule)):
-        if all(_plan_rule(m, assertion_card, request_url) == plan for m in mutated):
+        if all(_plan_rule(m, assertion_card, request_url, request_method) == plan
+               for m in mutated):
             return f'Not checked: "{word}". So this rule needs a manual look.'
     return None
 
@@ -158,7 +168,8 @@ def _is_flaky_path(target: str, stability: dict) -> bool:
 STABILITY_SKIP = "This field was missing in some calls (stability check), so it isn't required."
 
 
-def _plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str]) -> Dict[str, Any]:
+def _plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str],
+               request_method: Optional[str] = None) -> Dict[str, Any]:
     text = normalize_rule(rule)
     condition = None
     found = status_condition(text)
@@ -169,12 +180,15 @@ def _plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str]) -> D
         req = request_condition(text)
         if req is not None:
             return {"skip": request_condition_reason(req)}
-    for reason in (inline_condition_reason(text), failure_scenario_reason(text, assertion_card)):
-        if reason is not None:
-            return {"skip": reason}
+    inline = inline_condition_reason(text)
+    if inline is not None:
+        return {"skip": inline}
     whole = status_code_rule(text)
     if whole is not None and whole["multi_case"]:
         return {"skip": MULTI_CASE_STATUS_REASON}
+    scenario = failure_scenario_reason(text, assertion_card)
+    if scenario is not None:
+        return {"skip": scenario}
     error_only = whole is not None and all(is_error_code(c) for c in whole["codes"])
     if assertion_card and not error_only:
         reason = bad_input_reason(text)
@@ -183,14 +197,15 @@ def _plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str]) -> D
     parts = split_rule(text)
     if parts is None:
         return {"skip": AMBIGUOUS_COMPOUND_REASON}
-    planned = [_plan_part(p, assertion_card, condition is not None, request_url) for p in parts]
+    planned = [_plan_part(p, assertion_card, condition is not None, request_url, request_method)
+               for p in parts]
     if all(p["kind"] == "skip" for p in planned):
         return {"skip": " · ".join(dict.fromkeys(p["reason"] for p in planned))}
     return {"condition": condition, "parts": planned}
 
 
 def _plan_part(rule: str, assertion_card: bool, conditional: bool,
-               request_url: Optional[str]) -> Dict[str, Any]:
+               request_url: Optional[str], request_method: Optional[str] = None) -> Dict[str, Any]:
     names: List[Any] = []
     rule, when_present = split_when_present(rule)
     part = _plan_check(rule, assertion_card, conditional, request_url, names, when_present)
@@ -200,6 +215,10 @@ def _plan_part(rule: str, assertion_card: bool, conditional: bool,
     if late is not None:
         return _skip(late)
     checked = "status" if part["kind"] == "status" else "field"
+    if checked == "status":
+        scope = status_scope_reason(rule, names, part["codes"], assertion_card, request_method)
+        if scope is not None:
+            return _skip(scope)
     leftover = leftover_text(rule, names, checked)
     if leftover is not None and _may_run_on_items(part) \
             and leftover_text(rule, names + [EACH_CHECKED], checked) is None:
@@ -242,7 +261,7 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
     if status is not None:
         codes = status["codes"]
         if assertion_card and all(is_error_code(c) for c in codes):
-            return _skip(ERROR_CODE_ON_CARD_REASON.format(codes=codes_text(codes)))
+            return _skip(status_not_sent_reason(rule, codes))
         return {"kind": "status", "codes": codes, "negated": False}
 
     path_rule = path_only_rule(rule)
@@ -262,6 +281,13 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
         names.extend([header_rule["name"], header_rule["value"]])
         return {"kind": "header_value", **header_rule}
 
+    key_set = key_set_rule(rule)
+    if key_set is not None:
+        if key_set.get("contradicts"):
+            return _skip(KEY_SET_CONTRADICTS_REASON)
+        names.extend(re.findall(r"[A-Za-z_]\w*", rule))
+        return {"kind": "key_set", "names": key_set["names"], "types": key_set["types"],
+                "each": key_set["each"]}
     shape = json_shape_rule(rule)
     if shape is not None:
         return {"kind": "shape", "shape": shape}
@@ -310,6 +336,8 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
     else:
         contains_value = None
         target, expected_value = rule_field_and_value(rule)
+        # "objects must have postId equal to the queried value"
+        target = queried_value_field(rule) or target
     if target is None and conditional:
         target = unquoted_named_target(rule)
     if target is None and each_phrase:
@@ -759,6 +787,27 @@ def _py_part(part: Dict[str, Any], ind: str, sample: Any) -> List[str]:
     if kind == "status":
         cond = f"_status_in(response.status_code, {part['codes']!r})"
         return [f"{ind}assert {'not ' if part['negated'] else ''}{cond}"]
+    if kind == "key_set":
+        # As the live _check_key_set: no field missing, none extra, the types.
+        names = part["names"]
+        if part["each"]:
+            out = [f"{ind}located = _find_list(data, '')",
+                   f"{ind}if located is None:",
+                   f"{ind}    pytest.skip({NO_LIST_REASON!r})",
+                   f"{ind}if not located[0]:",
+                   f"{ind}    pytest.skip({EMPTY_LIST_REASON!r})",
+                   f"{ind}for obj in located[0]:",
+                   f"{ind}    assert isinstance(obj, dict)"]
+            inner = ind + "    "
+        else:
+            out = [f"{ind}obj = data",
+                   f"{ind}if not isinstance(obj, dict):",
+                   _skip_line(ind + "    ", "Not an object, so its keys can't be checked.")]
+            inner = ind
+        out.append(f"{inner}assert set(obj) == set({names!r})")
+        for name, word in part["types"].items():
+            out.append(f"{inner}assert _is_type(obj[{name!r}], {word!r})")
+        return out
     if kind == "shape":
         return [f"{ind}assert isinstance(data, {'list' if part['shape'] == 'array' else 'dict'})"]
     if kind == "header_value":
@@ -1095,6 +1144,25 @@ JS_EVALUATOR = r"""var apitrek = (function () {
         if (!r[0]) { return {fail: "header 'Content-Type' MISSING"}; }
         var want = media(p.media), got = media(r[1]);
         return (want[0] === got[0] && (!want[1] || want[1] === got[1])) ? {} : {fail: "header 'Content-Type' doesn't match"};
+      case "key_set":
+        var objs = [d];
+        if (p.each) {
+          var ks = findList(d, "");
+          if (!ks) { return {skip: "no list found"}; }
+          if (!ks[0].length) { return {skip: "the list is empty"}; }
+          objs = ks[0];
+        } else if (!d || typeof d !== "object" || Array.isArray(d)) { return {skip: "not an object"}; }
+        for (var ki = 0; ki < objs.length; ki++) {
+          var ko = objs[ki], kp = p.each ? "item " + ki + ": " : "";
+          if (!ko || typeof ko !== "object" || Array.isArray(ko)) { return {fail: kp + "not an object"}; }
+          for (var kn = 0; kn < p.names.length; kn++) {
+            if (!Object.prototype.hasOwnProperty.call(ko, p.names[kn])) { return {fail: kp + "field '" + p.names[kn] + "' MISSING"}; }
+          }
+          var kx = Object.keys(ko).filter(function (k) { return p.names.indexOf(k) < 0; });
+          if (kx.length) { return {fail: kp + "has extra fields " + kx.join(", ")}; }
+          for (var kt in p.types) { if (!isType(ko[kt], p.types[kt])) { return {fail: kp + kt + " is not " + p.types[kt]}; } }
+        }
+        return {};
       case "type_pairs":
         var loc = findList(d, "");
         if (!loc && p.list_name) { r = get(d, p.list_name); loc = (r[0] && Array.isArray(r[1])) ? [r[1], ""] : null; }

@@ -43,6 +43,8 @@ def _derive_assertions(cases: List[Dict[str, Any]], sample: Any) -> List[Dict[st
             continue
         expected = case.get("expected") or {}
         code = expected.get("status_code")
+        # Both come from this case's request (see flag_borrowed_values).
+        borrowed = {"uses_request_of": case["id"]} if case.get("id") else {}
         if code and code not in seen_codes:
             seen_codes.add(code)
             assertions.append({
@@ -50,6 +52,7 @@ def _derive_assertions(cases: List[Dict[str, Any]], sample: Any) -> List[Dict[st
                 "rule": f"Response status code is {code} for scenario: {case.get('title') or case.get('id')}",
                 "severity": "high" if str(code).startswith("2") else "medium",
                 "source": "deterministic",
+                **borrowed,
             })
         for rule in expected.get("validation_rules") or []:
             assertions.append({
@@ -57,6 +60,7 @@ def _derive_assertions(cases: List[Dict[str, Any]], sample: Any) -> List[Dict[st
                 "rule": str(rule),
                 "severity": "medium",
                 "source": "deterministic",
+                **borrowed,
             })
 
     # Field-existence assertions grounded in the real sample response
@@ -94,6 +98,13 @@ def _derive_assertions(cases: List[Dict[str, Any]], sample: Any) -> List[Dict[st
             seen_rules.add(assertion["rule"])
             unique.append(assertion)
     return unique[:12]
+
+
+# Shown like the "no edge cases" notice when this set replaces the AI's.
+TEMPLATE_WARNING = (
+    "The AI wasn't available this time, so Apitrek used its built-in test set. "
+    "Generate again for AI-written tests."
+)
 
 
 def generate_deterministic_cases(
@@ -169,16 +180,10 @@ def generate_deterministic_cases(
         "source": "deterministic",
     })
 
-    if method == "GET":
-        negative.append({
-            "id": "TC-NEG-04",
-            "title": "DELETE to a read-only endpoint",
-            "description": "Send DELETE to a GET endpoint; the API must reject the unsupported method.",
-            "category": "negative",
-            "request": {"endpoint": endpoint, "method": "DELETE"},
-            "expected": {"status_code": 405, "validation_rules": []},
-            "source": "deterministic",
-        })
+    if method in ("GET", "HEAD"):
+        # No write-method card on a read: a DELETE the user didn't choose
+        # could delete a real record (round 10).
+        pass
     else:
         negative.append({
             "id": "TC-NEG-04",
@@ -240,4 +245,5 @@ def generate_deterministic_cases(
         "assertions": assertions,
         "_degraded": True,
         "_degraded_reason": "AI providers unavailable; generated baseline cases deterministically.",
+        "_warnings": [TEMPLATE_WARNING],
     }

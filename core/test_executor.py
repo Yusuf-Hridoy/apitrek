@@ -17,7 +17,7 @@ import json
 import re
 import time
 from email.utils import parsedate_to_datetime
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
@@ -56,6 +56,13 @@ from core.assertion_rules import (
     json_shape_rule,
     keys_rule,
     leftover_text,
+    queried_value_field,
+    KEY_SET_CONTRADICTS_REASON,
+    key_set_rule,
+    LOAD_TEST_REASON,
+    status_not_sent_reason,
+    status_scope_reason,
+    without_scenario_label,
     normalize_rule,
     partly_checked_reason,
     quoted_tokens,
@@ -139,10 +146,6 @@ _LOAD_WORDS_RE = re.compile(
     r"\btime[ -]?outs?\b|\bslow|\bretry[ -]after\b|\bbackoff\b|\bgateway\b",
     re.IGNORECASE,
 )
-LOAD_TEST_REASON = (
-    "This test needs many requests or a slow reply, and Apitrek sends one request "
-    "per test. Check it with a load tool."
-)
 
 
 # Words that mean many requests or a slow reply whatever the expected codes
@@ -166,6 +169,10 @@ def _needs_load_tool(test_case: Dict[str, Any], expected_codes: List[int]) -> bo
         return True
     if not expected_codes or not set(expected_codes) <= _LOAD_ONLY_CODES:
         return False
+    if set(expected_codes) <= {502, 503}:
+        # "Bad gateway": not a timeout; a 5xx-only card needs a mock server
+        # (expects_only_5xx).
+        return False
     return bool(_LOAD_WORDS_RE.search(text))
 
 
@@ -184,6 +191,22 @@ _MISBEHAVE_WORDS_RE = re.compile(
     r"\btest(?:ing)?\s+hook\b|\btest\s+proxy\b|\b(?:through|via)\s+a\s+(?:test\s+)?proxy\b|"
     r"\bforce\s+the\s+server\b|\bomit(?:s|ted)?\s+the\s+['\"][^'\"]+['\"]\s+(?:field|property)\b|"
     r"\bsimulat(?:e|es|ed|ing)\b(?:\W+\w+){0,3}?\W+(?:server|outage|failure|5\d\d|error)\b",
+    re.IGNORECASE,
+)
+# Round 10: a reply of the wrong shape ("Response with unexpected extra
+# field", "Response is HTML instead of JSON"). Counted only when the card is
+# about the reply (_ABOUT_REPLY_RE): "Request with extra query parameter" runs.
+_REPLY_SHAPE_RE = re.compile(
+    r"\b(?:unexpected|unknown|extra|additional)\s+(?:\w+\s+)?(?:fields?|propert(?:y|ies)|keys?)\b|"
+    r"\b(?:wrong|incorrect|invalid|mismatched)\s+(?:data\s+)?types?\b|"
+    r"\b(?:html|xml|plain\s+text|text)\s+instead\s+of\s+json\b|\bnon-?json\b|"
+    r"\bempty\s+(?:response\s+)?body\b|\bempty\s+(?:response|reply)\b|\bbody\s+is\s+empty\b|"
+    r"\bnull\s+values?\b|\btruncated\b|\bpartial\s+(?:response|reply|payload)\b",
+    re.IGNORECASE,
+)
+_ABOUT_REPLY_RE = re.compile(
+    r"\b(?:response|reply|replies)\b|\bserver\s+(?:returns|sends|responds|replies)\b|"
+    r"\bfrom\s+(?:the\s+)?server\b|\breturned\s+(?:payload|body)\b",
     re.IGNORECASE,
 )
 _MISSING_FIELD_TITLE_RE = re.compile(r"\bmissing\s+(?:mandatory|required)\s+field\b", re.IGNORECASE)
@@ -205,6 +228,8 @@ def _needs_misbehaving_server(test_case: Dict[str, Any], expected_codes: List[in
         return False
     text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
     if _MISBEHAVE_WORDS_RE.search(text):
+        return True
+    if _REPLY_SHAPE_RE.search(text) and _ABOUT_REPLY_RE.search(text):
         return True
     # "Missing required field" is about the reply only when the title says
     # "response" or "schema" ("Missing required query parameter" is the request).
@@ -364,6 +389,28 @@ SHORT_LONG_INPUT_REASON = (
 _LONG_WORDS_RE = re.compile(r"\b(?:long|oversized|exceed\w*|too\s+large)\b", re.IGNORECASE)
 _LONG_URL_CHARS = 2000
 _LARGE_BODY_BYTES = 100 * 1024
+# A "long" card (by its title) sends something long when one value it sends
+# (a path segment, a query value, a header or body string) has 100+ characters.
+_LONG_PIECE_CHARS = 100
+
+
+def _longest_piece(url: str, headers: Dict[str, Any], body: Any) -> int:
+    parts = urlsplit(str(url))
+    pieces = [unquote(p) for p in parts.path.split("/")]
+    pieces += [v for _k, v in parse_qsl(parts.query, keep_blank_values=True)]
+    pieces += [str(v) for v in (headers or {}).values()]
+
+    def strings(value: Any):
+        if isinstance(value, dict):
+            for v in value.values():
+                yield from strings(v)
+        elif isinstance(value, list):
+            for v in value:
+                yield from strings(v)
+        elif value is not None:
+            yield str(value)
+    pieces += list(strings(body))
+    return max((len(p) for p in pieces), default=0)
 
 
 def _unmet_condition_reason(
@@ -396,9 +443,53 @@ def _unmet_condition_reason(
                 json.dumps(req_body, ensure_ascii=False).encode("utf-8"))
         except (TypeError, ValueError):
             body_size = len(str(req_body).encode("utf-8"))
-        if len(str(url)) < _LONG_URL_CHARS and body_size < _LARGE_BODY_BYTES:
+        long_piece = not {413, 414} & set(expected_codes) and \
+            _longest_piece(url, req_headers, req_body) >= _LONG_PIECE_CHARS
+        if len(str(url)) < _LONG_URL_CHARS and body_size < _LARGE_BODY_BYTES and not long_piece:
             return SHORT_LONG_INPUT_REASON
     return None
+
+
+# Round 10: the situation a Needs review card is about, in a few words, for
+# its rule lines ("no 429 responses" under a burst that was never sent).
+_SITUATION_WORDS = (
+    (LOAD_TEST_REASON, "many requests or a slow reply"),
+    (MISBEHAVING_SERVER_REASON, "a misbehaving server"),
+    (MADE_UP_ETAG_REASON, "the real ETag"),
+    (OWN_LOGIN_REASON, "its own login header"),
+    (SHORT_LONG_INPUT_REASON, "a long input"),
+)
+
+
+def inner_line_reason(unjudged_reason: str) -> str:
+    """Why a rule line of a card that wasn't judged isn't checked either."""
+    short = next((words for reason, words in _SITUATION_WORDS if reason == unjudged_reason),
+                 "the URL as written" if "HTTP client" in str(unjudged_reason) else "its scenario")
+    return f"Not checked: this test's situation ({short}) didn't happen in a single normal request"
+
+
+# Round 10 (safety): a card may send another method than the one the user
+# chose ("DELETE to a read-only endpoint" on a GET run). A write method is
+# sent only when the user chose it, or confirmed the card (write_confirmed).
+WRITE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+
+
+class _UnchosenWriteError(Exception):
+    """A card's write method the user didn't choose or confirm."""
+
+
+def unchosen_write_method(sent_method: Any, chosen_method: Any,
+                          test_case: Dict[str, Any]) -> Optional[str]:
+    """The write method this card would send without the user's choice, or None."""
+    sent = str(sent_method or "GET").upper()
+    if sent in WRITE_METHODS and sent != str(chosen_method or "GET").upper() \
+            and not test_case.get("write_confirmed"):
+        return sent
+    return None
+
+
+def unchosen_write_reason(method: str) -> str:
+    return f"Not sent: Apitrek doesn't send a {method} you didn't choose."
 
 
 def _get_expected_status(test_case: Dict[str, Any]) -> Any:
@@ -428,11 +519,14 @@ def _run_assertion_rule(
     response_headers: Any = None,
     assertion_card: bool = False,
     request_url: Optional[str] = None,
+    request_method: Optional[str] = None,
 ) -> Tuple[bool, str, bool]:
     """Check one free-text rule, then run the safety guards (G1-G3) on the
     verdict. The single entry point for the runner; the exports ask the same
-    guards through ``guard_reason``."""
-    args = (response_data, status_code, response_headers, assertion_card, request_url)
+    guards through ``guard_reason``. ``request_method`` is the method the run
+    sent (GET when not given)."""
+    args = (response_data, status_code, response_headers, assertion_card, request_url,
+            request_method)
     result = _run_unguarded(rule, *args)
     reason = _guard_reason(normalize_rule(rule), result, args)
     if reason is not None:
@@ -472,6 +566,11 @@ _GUARD_DESCRIBING = (
      re.compile(r"not empty|non-empty", re.IGNORECASE)),
     (re.compile(r"\bpositive\b", re.IGNORECASE), re.compile(r"positive", re.IGNORECASE)),
     (re.compile(r"\bunique\b", re.IGNORECASE), re.compile(r"unique", re.IGNORECASE)),
+    # Round 10: "exactly the fields" counts only when the key-set check ran.
+    (re.compile(r"\b(?:exactly|only)\s+(?:(?:the|these|following)\s+)*"
+                r"(?:fields?|keys?|properties|attributes)\b|\bnothing\s+else\b|"
+                r"\bno\s+other\s+(?:fields?|keys?|properties|attributes)\b", re.IGNORECASE),
+     re.compile(r"\bexactly\b", re.IGNORECASE)),
 )
 # "valid integer": "valid" + a type is a type check.
 _VALID_TYPE_RE = re.compile(r"\bvalid\s+(integer|number|string|boolean)\b", re.IGNORECASE)
@@ -574,6 +673,10 @@ def _guard_reason(rule: str, result: Tuple[bool, str, bool], args: tuple) -> Opt
     name = missing.group(1)
     if f"'{name}'" in rule or f'"{name}"' in rule:
         return None
+    key_set = key_set_rule(rule)
+    if key_set and name in key_set.get("names", ()):
+        # Named in the rule's own list of fields.
+        return None
     leaf = name.split(".")[-1].lower()
     data = args[0]
     keys = _deep_keys(data)
@@ -585,10 +688,12 @@ def _guard_reason(rule: str, result: Tuple[bool, str, bool], args: tuple) -> Opt
 
 
 def guard_reason(rule: str, response_data: Any, status_code: int = 200, response_headers: Any = None,
-                 assertion_card: bool = False, request_url: Optional[str] = None) -> Optional[str]:
+                 assertion_card: bool = False, request_url: Optional[str] = None,
+                 request_method: Optional[str] = None) -> Optional[str]:
     """The message a guard gives this rule on this reply, or None. The
     exports use it so they skip with the live message."""
-    args = (response_data, status_code, response_headers, assertion_card, request_url)
+    args = (response_data, status_code, response_headers, assertion_card, request_url,
+            request_method)
     return _guard_reason(normalize_rule(rule), _run_unguarded(rule, *args), args)
 
 
@@ -599,6 +704,7 @@ def _run_unguarded(
     response_headers: Any = None,
     assertion_card: bool = False,
     request_url: Optional[str] = None,
+    request_method: Optional[str] = None,
 ) -> Tuple[bool, str, bool]:
     """
     Evaluate one free-text validation rule as best as mechanically possible.
@@ -657,16 +763,17 @@ def _run_unguarded(
     if inline is not None:
         return False, inline, False
 
+    # "200 on success; 401 on auth failure" — one run can't decide it. Read
+    # before the failure wording: "400 for missing postId" is a second case.
+    whole_status = status_code_rule(rule)
+    if whole_status is not None and whole_status["multi_case"]:
+        return False, MULTI_CASE_STATUS_REASON, False
+
     # "schema validation fails due to missing 'email'": a failure or a
     # mocked server, not the reply this run got.
     scenario = failure_scenario_reason(rule, assertion_card)
     if scenario is not None:
         return False, scenario, False
-
-    # "200 on success; 401 on auth failure" — one run can't decide it.
-    whole_status = status_code_rule(rule)
-    if whole_status is not None and whole_status["multi_case"]:
-        return False, MULTI_CASE_STATUS_REASON, False
 
     # "Returns an error for malformed requests" on an assertion card: the
     # plain run never sent that request.
@@ -682,7 +789,7 @@ def _run_unguarded(
         return False, AMBIGUOUS_COMPOUND_REASON, False
     results = [
         _check_whole_part(part, response_data, status_code, response_headers,
-                          assertion_card, conditional, request_url)
+                          assertion_card, conditional, request_url, request_method)
         for part in parts
     ]
     if len(results) == 1:
@@ -705,6 +812,7 @@ def _check_whole_part(
     assertion_card: bool,
     conditional: bool,
     request_url: Optional[str] = None,
+    request_method: Optional[str] = None,
 ) -> Tuple[bool, str, bool]:
     """Check one part, then make sure the check covered the whole part: a
     pass or fail with meaningful words left over becomes Needs review."""
@@ -726,6 +834,13 @@ def _check_whole_part(
         return False, late, False
     checked = "status" if detail.startswith(("Expected HTTP", "Expected anything but HTTP")) \
         else "field"
+    if checked == "status":
+        # "POST must return 201" on a GET run; "Must return 304 for
+        # matching ETag" on the normal run.
+        codes = negated_status_codes(rule) or (status_code_rule(rule) or {}).get("codes") or []
+        scope = status_scope_reason(rule, names, codes, assertion_card, request_method)
+        if scope is not None:
+            return False, scope, False
     leftover = leftover_text(rule, names, checked)
     if leftover is not None:
         # "once threshold exceeded": what's left is a condition, not a
@@ -781,8 +896,8 @@ def _check_rule_part(
         codes = status_rule["codes"]
         if assertion_card and all(is_error_code(c) for c in codes):
             # The baseline request is a good one; an error expectation is
-            # about some bad input this run never sent.
-            return False, ERROR_CODE_ON_CARD_REASON.format(codes=codes_text(codes)), False
+            # about some bad input (or a burst) this run never sent.
+            return False, status_not_sent_reason(rule, codes), False
         joined = codes_text(codes)
         return status_matches(status_code, codes), f"Expected HTTP {joined}, got {status_code}", True
 
@@ -797,6 +912,16 @@ def _check_rule_part(
     if header_rule is not None:
         names.extend([header_rule["name"], header_rule["value"]])
         return _check_header_value(response_headers, header_rule)
+
+    # "each item contains exactly the fields id (integer) and name": the
+    # key set (no extra, none missing) and the types, on every item.
+    key_set = key_set_rule(rule)
+    if key_set is not None:
+        if key_set.get("contradicts"):
+            return False, KEY_SET_CONTRADICTS_REASON, False
+        # The parser read every word of the rule.
+        names.extend(re.findall(r"[A-Za-z_]\w*", rule))
+        return _check_key_set(response_data, key_set)
 
     # "Response is a JSON array": the shape of the whole body.
     shape = json_shape_rule(rule)
@@ -865,6 +990,8 @@ def _check_rule_part(
     else:
         contains_value = None
         target, expected_value = rule_field_and_value(rule)
+        # "objects must have postId equal to the queried value"
+        target = queried_value_field(rule) or target
     if target is None and conditional:
         # "On 401, a WWW-Authenticate header must be present"
         target = unquoted_named_target(rule)
@@ -1361,6 +1488,57 @@ def _check_content_type(response_headers: Any, media: str) -> Tuple[bool, str, b
     return False, f"header 'Content-Type' doesn't match {media!r}", True
 
 
+def _key_set_problem(obj: Any, key_set: Dict[str, Any]) -> Optional[str]:
+    """What's wrong with one object against "exactly these fields", or None."""
+    names = key_set["names"]
+    if not isinstance(obj, dict):
+        kind = "null" if obj is None else type(obj).__name__
+        return f"is {kind}, not an object"
+    for name in names:
+        if name not in obj:
+            return f"field '{name}' MISSING"
+    extra = [str(k) for k in obj if k not in names]
+    if extra:
+        quoted = ", ".join(f"'{k}'" for k in extra)
+        noun = "field" if len(extra) == 1 else "fields"
+        return f"has extra {noun} {quoted} (expected exactly: {', '.join(names)})"
+    for name, kind in key_set["types"].items():
+        if not _type_matches(obj[name], kind):
+            got = "null" if obj[name] is None else type(obj[name]).__name__
+            return f"{name} is {got}, expected {kind}"
+    return None
+
+
+def _check_key_set(data: Any, key_set: Dict[str, Any]) -> Tuple[bool, str, bool]:
+    """"exactly / only the fields a, b (and nothing else)" on the object, or
+    on every item of the list."""
+    listed = "exactly " + ", ".join(key_set["names"])
+    if key_set["types"]:
+        listed += " · " + ", ".join(f"{n} {t}" for n, t in key_set["types"].items())
+    if not key_set["each"]:
+        if isinstance(data, list):
+            return False, "the response is list, not an object, so its keys can't be checked.", False
+        problem = _key_set_problem(data, key_set)
+        if problem is None:
+            return True, f"the response has {listed}", True
+        if problem.startswith("is "):
+            return False, f"the response {problem}, so its keys can't be checked.", False
+        if problem.startswith("has "):
+            return False, f"the response {problem}", True
+        return False, problem, True
+    located = _find_list(data, "")
+    if located is None:
+        return False, NO_LIST_REASON, False
+    items = located[0]
+    if not items:
+        return False, EMPTY_LIST_REASON, False
+    for i, item in enumerate(items):
+        problem = _key_set_problem(item, key_set)
+        if problem is not None:
+            return False, f"item {i}: {problem}", True
+    return True, f"all {len(items)} items: {listed}", True
+
+
 def _check_keys(data: Any, keys: Dict[str, Any]) -> Tuple[bool, str, bool]:
     """"contains only a and b" (exact) or "contains the keys a, b" (all present)."""
     field = keys["field"]
@@ -1756,6 +1934,10 @@ def execute_test_case(
          test_credentials) = _build_request(
             test_case, endpoint, method, headers, body
         )
+        unchosen = unchosen_write_method(req_method, method, test_case)
+        if unchosen:
+            # Never a DELETE (or POST/PUT/PATCH) the user didn't choose.
+            raise _UnchosenWriteError(unchosen_write_reason(unchosen))
         # The URL the HTTP client really puts on the wire (it re-quotes a
         # broken "%ZZ" as "%25ZZ"): shown as sent, and used by the rules.
         sent_url = prepared_url(req_method, url)
@@ -1830,10 +2012,15 @@ def execute_test_case(
 
         expected = test_case.get("expected") or {}
         for rule in expected.get("validation_rules") or []:
-            ok, detail, verifiable = _run_assertion_rule(
-                rule, response_data, actual_status, response_headers=response.headers,
-                request_url=sent_url,
-            )
+            if unjudged_reason:
+                # The card's situation didn't happen, so its rules can't be
+                # judged on this reply either.
+                ok, detail, verifiable = False, inner_line_reason(unjudged_reason), False
+            else:
+                ok, detail, verifiable = _run_assertion_rule(
+                    rule, response_data, actual_status, response_headers=response.headers,
+                    request_url=sent_url, request_method=req_method,
+                )
             assertion_results.append({
                 "assertion": rule, "passed": ok, "detail": detail, "verifiable": verifiable,
             })
@@ -1846,10 +2033,15 @@ def execute_test_case(
                 # never sent it, so comparing would be a false FAIL.
                 ok, detail, verifiable = False, borrowed_value_reason(borrowed), False
             else:
+                rule = test_case["rule"]
+                if test_case.get("same_request_as"):
+                    # "… for scenario: <title>" of a case that sends this
+                    # very request: the label names the normal run.
+                    rule = without_scenario_label(rule)
                 ok, detail, verifiable = _run_assertion_rule(
-                    test_case["rule"], response_data, actual_status,
+                    rule, response_data, actual_status,
                     response_headers=response.headers, assertion_card=True,
-                    request_url=sent_url,
+                    request_url=sent_url, request_method=req_method,
                 )
             assertion_results.append({
                 "assertion": test_case["rule"], "passed": ok, "detail": detail,
@@ -1861,6 +2053,9 @@ def execute_test_case(
                 "detail": NOTHING_TO_CHECK_REASON, "verifiable": False,
             })
 
+    except _UnchosenWriteError as e:
+        outcome = "not_run"
+        error_message = str(e)
     except BlockedURLError as e:
         # The SSRF guard blocked the URL before anything was sent.
         outcome = "not_run"

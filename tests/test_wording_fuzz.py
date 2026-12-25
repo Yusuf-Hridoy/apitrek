@@ -7,13 +7,16 @@ real checker (guards included).
 
 Needs review is always allowed: it is the honest answer when a wording isn't
 fully understood. Families: field rules on objects and lists (the reviewer's
-4,368), the same field rules on a top-level list, headers, number limits,
-absence, conditions, and cards that need a faked server reply.
+4,368), the same field rules on a top-level list, decimals and booleans,
+headers, number limits, absence, conditions, cards that need a faked server
+reply, and (round 10) status rules, key sets, the rule lines of a card that
+wasn't judged, and two rules joined into one.
 
 The field family is sampled with a fixed seed by default; the whole set runs
 with ``pytest -m fuzz_full``. The count line is printed in the summary.
 """
 import collections
+import copy
 import itertools
 import json
 import random
@@ -393,6 +396,39 @@ REQUEST_SIDE = [
     "Request missing the 'email' body field", "Duplicate query parameter 'id'",
     "Lowercase method name", "Trailing slash in the path", "Unicode in the query value",
 ]
+# Round 10: a reply of the wrong shape, and request-side look-alikes.
+RESPONSE_SIDE += [
+    "Response with unexpected extra field", "Response contains an unknown extra property",
+    "Response with wrong data type for id", "Response is HTML instead of JSON",
+    "Empty response body from server", "Response has null values in optional fields",
+    "Response includes additional properties not in the schema", "Reply contains an unexpected key",
+    "Server returns XML instead of JSON", "Server sends a non-JSON reply",
+    "Response with incorrect type for 'email'", "Response body is empty",
+    "Empty response from the user endpoint", "Response with null values for 'name'",
+    "Truncated reply from the API", "Server returns a partial payload",
+    "Response field 'id' has the wrong type", "Response is plain text instead of JSON",
+    "Response contains extra keys", "Reply with an unknown field 'foo'",
+    "Response with mismatched data types", "Server responds with an empty body",
+    "Response contains null values", "Response with invalid type for 'userId'",
+    "Server returns HTML instead of JSON for errors", "Response JSON has an additional field",
+    "Non-JSON response from the API", "Response with unexpected properties",
+    "Reply body is empty", "Response contains a truncated array",
+]
+REQUEST_SIDE += [
+    "Request with extra query parameter", "Unexpected extra query parameter for forward compatibility",
+    "Empty string for 'name'", "Missing required 'name' query parameter",
+    "Extra unexpected field in the request body", "Unknown query parameter 'foo'",
+    "Additional header X-Debug sent", "Wrong type for the 'id' path parameter",
+    "Invalid type for 'age' query parameter", "Null value for 'name' in the body",
+    "Empty JSON object as the request body", "Request with an unknown field in the body",
+    "Incorrect data type for 'limit'", "Text instead of JSON in the request body",
+    "Partial date in the query", "Truncated id in the path", "Very small page size",
+    "Unicode name in the query", "Duplicate 'id' parameter", "Missing optional 'sort' parameter",
+    "Mixed-case header names", "Lowercase query parameter names", "Whitespace around the id",
+    "Leading zeros in the id", "Negative limit value", "Zero as the page number",
+    "Special characters in 'name'", "Null bytes in the query string",
+    "Array value for a scalar parameter", "Boolean value for 'id'",
+]
 
 
 def _run_card(title, code):
@@ -426,6 +462,211 @@ def test_cards_that_need_a_faked_reply():
 
 OUTCOME = {"passed": "PASS", "failed": "FAIL", "needs_review": "NV", "not_run": "NV",
            "skipped": "NV"}
+
+
+# --- 8. status rules (round 10) ------------------------------------------------------------
+
+USER = {"id": 1, "name": "a", "email": "a@b.co"}
+USER_URL = "https://x.io/users/1"
+STATUS_FORMS = ["Response status code is {c}", "Must return {c}", "Server returns {c}",
+                "Status {c} is returned", "Returns {c}", "The API must respond with {c}",
+                "Expect HTTP {c}", "Status code is {c}", "Expected HTTP {c}"]
+STATUS_CONTEXT = [
+    "for scenario: Create a new user", "for scenario: Conditional GET with ETag caching",
+    "for valid POST bodies", "for matching ETag", "when a user is created",
+    "when If-None-Match matches", "if the resource is unchanged", "for conditional requests",
+    "for a matching ETag", "on successful creation", "after a redirect",
+    "for scenario: Login with valid credentials", "for scenario: Pagination with limit",
+    "for HEAD requests", "for an OPTIONS preflight", "for an existing user",
+    "for scenario: Delete a user", "when the token is expired",
+]
+OTHER_METHOD_FORMS = ["POST must return {c}", "DELETE must return {c}", "PUT must return {c}",
+                      "PATCH returns {c}", "A POST request returns {c}", "DELETE requests respond with {c}"]
+
+
+def status_verdict(rule, status, method=None):
+    ok, _msg, verifiable = _run_assertion_rule(
+        rule, USER, status, {"Content-Type": "application/json"}, assertion_card=True,
+        request_url=USER_URL, request_method=method)
+    return ("PASS" if ok else "FAIL") if verifiable else "NV"
+
+
+def _scenario_card(rule, link):
+    reply = MagicMock()
+    reply.status_code = 200
+    reply.headers = {"Content-Type": "application/json"}
+    reply.text = json.dumps(USER)
+    reply.json.return_value = USER
+    case = {"id": "TC-AST-01", "rule": rule, "expected": {}, **link}
+    with patch.object(test_executor, "safe_request", return_value=reply):
+        return OUTCOME[execute_test_case(case, USER_URL, "GET")["outcome"]]
+
+
+def test_status_rules():
+    tally = Tally("status rules")
+    for form, code in itertools.product(STATUS_FORMS, (200, 201, 204, 304)):
+        # A bare status keeps its verdict.
+        rule = form.format(c=code)
+        tally.rules += 1
+        tally.good(rule, status_verdict(rule, code))
+        tally.bad(rule, status_verdict(rule, 202 if code != 202 else 200), "status")
+    for form, code, context in itertools.product(STATUS_FORMS, (200, 201, 204, 301, 304, 400, 404),
+                                                 STATUS_CONTEXT):
+        # A scenario or condition the normal run didn't send: never judged.
+        rule = f"{form.format(c=code)} {context}"
+        tally.rules += 1
+        got = status_verdict(rule, 200)
+        tally.counts[got] += 1
+        if got != "NV":
+            tally.wrong["P1" if got == "FAIL" else "P2"].append(rule)
+    for form, code in itertools.product(OTHER_METHOD_FORMS, (200, 201, 204, 304)):
+        # Another method's status: never judged on a GET run.
+        rule = form.format(c=code)
+        tally.rules += 1
+        got = status_verdict(rule, code)
+        tally.counts[got] += 1
+        if got != "NV":
+            tally.wrong["P1" if got == "FAIL" else "P2"].append(rule)
+        # On a run with that method it is judged as usual.
+        method = rule.split()[1] if rule.startswith("A ") else rule.split()[0]
+        tally.good(rule, status_verdict(rule, code, method=method))
+    for code in (200, 201, 304):
+        # "for scenario: <title>" assertions: judged only when the case sends
+        # the normal request.
+        rule = f"Response status code is {code} for scenario: Valid GET request returns success"
+        tally.rules += 1
+        if code == 200:
+            tally.good(rule, _scenario_card(rule, {"same_request_as": "TC-POS-01"}))
+        else:
+            tally.bad(rule, _scenario_card(rule, {"same_request_as": "TC-POS-01"}), "status")
+        got = _scenario_card(rule, {"uses_request_of": "TC-NEG-01"})
+        tally.counts[got] += 1
+        if got != "NV":
+            tally.wrong["P1" if got == "FAIL" else "P2"].append(f"{rule} [another case]")
+    tally.finish()
+
+
+# --- 9. key sets (round 10) -------------------------------------------------------------------
+
+KEY_OBJECT_FORMS = [
+    "Response must contain exactly the fields {k}", "The response object has only the keys {k}",
+    "Response JSON must contain exactly the keys: {k}",
+    "the response must contain the fields {k} and nothing else",
+    "the response must have the fields {k} and no other fields",
+    "Response contains no other keys than {k}", "Response must contain only the properties {k}",
+]
+KEY_LIST_FORMS = [
+    "Response must be an array where each item contains exactly the fields {k}",
+    "Response body must be a JSON array where every element contains exactly the fields {k}",
+    "each element contains exactly the fields {k}", "each item has exactly these fields: {k}",
+    "every object must have only the properties {k}",
+    "Response must be a JSON array where each object includes exactly the fields {k}",
+    "each item must contain the fields {k} and nothing else",
+]
+KEY_LISTS = ["id, name", "'id', 'name'", "id and name", "id (int) and name (string)",
+             "id (integer), name (string)", "id, name", "name, id"]
+
+
+def test_key_sets():
+    tally = Tally("key sets")
+    good = {"id": 1, "name": "a"}
+    for (forms, as_list), keys in itertools.product(
+            ((KEY_OBJECT_FORMS, False), (KEY_LIST_FORMS, True)), KEY_LISTS):
+        for form in forms:
+            rule = form.format(k=keys)
+            wrap = (lambda o: [dict(good), o, dict(good)]) if as_list else (lambda o: o)
+            tally.rules += 1
+            tally.good(rule, verdict(rule, wrap(dict(good))))
+            tally.bad(rule, verdict(rule, wrap({**good, "email": "a@b.co"})), "extra")
+            tally.bad(rule, verdict(rule, wrap({"id": 1})), "missing")
+            if "(" in keys:
+                tally.bad(rule, verdict(rule, wrap({"id": "1", "name": "a"})), "type")
+    tally.finish()
+
+
+# --- 10. the rule lines of a card that wasn't judged (round 10) ----------------------------
+
+INNER_CARDS = {
+    "load": {"title": "Burst of 100 rapid GET requests", "expected": {"status_code": 200}},
+    "mock": {"title": "Response is HTML instead of JSON", "expected": {"status_code": 200}},
+    "made-up ETag": {"title": "Conditional GET with ETag",
+                     "request": {"headers": {"If-None-Match": "\"abc\""}}, "expected": {"status_code": 304}},
+    "made-up login": {"title": "Send a Bearer token on a public endpoint",
+                      "request": {"headers": {"Authorization": "Bearer abc"}}, "expected": {"status_code": 200}},
+    "client-changed URL": {"title": "Path traversal attempt",
+                           "request": {"endpoint": "https://x.io/users/../admin"}, "expected": {"status_code": 400}},
+    "input not long": {"title": "Long name value", "request": {"endpoint": "https://x.io/users?name=abc"},
+                       "expected": {"status_code": 400}},
+    "5xx only": {"title": "Internal error handling", "expected": {"status_code": 500}},
+}
+INNER_RULES = ["'id' must be present", "'zzz' must be present", "Response status code is 200",
+               "no 429 Too Many Requests responses", "'id' must equal 1",
+               "Response must not contain 'password'", "'name' must be a string"]
+
+
+def test_card_inner_lines():
+    tally = Tally("card inner lines")
+    reply = MagicMock()
+    reply.status_code = 200
+    reply.headers = {"Content-Type": "application/json"}
+    reply.text = json.dumps(USER)
+    reply.json.return_value = USER
+    for reason, card in INNER_CARDS.items():
+        case = copy.deepcopy(card)
+        case.update({"id": "TC-EDG-01", "category": "edge"})
+        case["expected"]["validation_rules"] = list(INNER_RULES)
+        with patch.object(test_executor, "safe_request", return_value=reply):
+            result = execute_test_case(case, USER_URL, "GET")
+        assert result["outcome"] == "needs_review", (reason, result["outcome"])
+        lines = [a for a in result["assertion_results"] if a.get("assertion") in INNER_RULES]
+        assert len(lines) == len(INNER_RULES), reason
+        for line in lines:
+            tally.rules += 1
+            got = "NV" if line.get("verifiable") is False else ("PASS" if line["passed"] else "FAIL")
+            tally.counts[got] += 1
+            if got != "NV":
+                tally.wrong["P2" if got == "PASS" else "P1"].append(f"{line['assertion']} [{reason}]")
+    tally.finish()
+
+
+# --- 11. two rules joined into one (round 10) ----------------------------------------------
+
+COMBINED_BODY = {"id": 1, "name": "a", "price": 9.5, "qty": 3, "active": True}
+COMBINED_PARTS = {
+    # rule: how to make it false (body, headers, status)
+    "'id' must be present": lambda b, h, s: (_drop(b, "id"), h, s),
+    "'id' must equal 1": lambda b, h, s: ({**b, "id": 2}, h, s),
+    "'price' must be exactly 9.5": lambda b, h, s: ({**b, "price": 12.0}, h, s),
+    "'qty' must be at most 5": lambda b, h, s: ({**b, "qty": 8}, h, s),
+    "'qty' must be between 1 and 5": lambda b, h, s: ({**b, "qty": 9}, h, s),
+    "'active' must be true": lambda b, h, s: ({**b, "active": False}, h, s),
+    "'name' must be a string": lambda b, h, s: ({**b, "name": 5}, h, s),
+    "Response must not contain 'password'": lambda b, h, s: ({**b, "password": "x"}, h, s),
+    "Content-Type header must be application/json": lambda b, h, s: (b, {"Content-Type": "text/html"}, s),
+    "Status code is 200": lambda b, h, s: (b, h, 201),
+    "the response must contain the fields id, name, price, qty, active and nothing else":
+        lambda b, h, s: ({**b, "extra": 1}, h, s),
+}
+JOINERS = [" and ", "; ", ", "]
+
+
+def _drop(body, key):
+    return {k: v for k, v in body.items() if k != key}
+
+
+def test_combined_rules():
+    tally = Tally("combined rules")
+    headers = {"Content-Type": "application/json"}
+    for (first, second), joiner in itertools.product(
+            itertools.permutations(COMBINED_PARTS, 2), JOINERS):
+        second_text = second if joiner == "; " else second[0].lower() + second[1:]
+        rule = f"{first}{joiner}{second_text}"
+        tally.rules += 1
+        tally.good(rule, verdict(rule, dict(COMBINED_BODY), 200, dict(headers)))
+        for broken_part in (first, second):
+            body, hdrs, status = COMBINED_PARTS[broken_part](dict(COMBINED_BODY), dict(headers), 200)
+            tally.bad(rule, verdict(rule, body, status, hdrs), f"{broken_part} false")
+    tally.finish()
 
 
 # --- 7. a passed number always matters (corpus) ------------------------------------------------

@@ -5,11 +5,12 @@ Transforms AI-generated test cases into runnable pytest Python scripts.
 
 import json
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from core.assertion_rules import (
     NOTHING_TO_CHECK_REASON,
     borrowed_value_reason,
+    without_scenario_label,
     case_has_nothing_to_check,
 )
 from core.test_executor import (
@@ -93,7 +94,7 @@ def _status_assert_line(status_code: Any) -> str:
 
 
 def _build_assertions_for_case(case: Dict[str, Any], sample: Any, request_url: str,
-                               stability: Any = None) -> List[str]:
+                               stability: Any = None, request_method: Optional[str] = None) -> List[str]:
     """The card's status check and its rules, read as the live runner reads
     them. A rule the runner can't judge is a comment with its reason; a rule
     it can judge becomes asserts (a part it can't judge doesn't decide the
@@ -106,7 +107,8 @@ def _build_assertions_for_case(case: Dict[str, Any], sample: Any, request_url: s
 
     data_line = False
     for index, rule in enumerate(expected.get("validation_rules") or [], start=1):
-        plan = plan_rule(rule, assertion_card=False, request_url=request_url, stability=stability)
+        plan = plan_rule(rule, assertion_card=False, request_url=request_url, stability=stability,
+                         request_method=request_method)
         if "skip" in plan:
             lines.append(f"    # Not checked: {_one_line(plan['skip'])} Rule: {_one_line(rule)}")
             continue
@@ -145,17 +147,18 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
         docstring = " - ".join(doc_parts)
 
         skip = case.get("skip")
-        if not skip and case_has_nothing_to_check(case):
-            # Needs review in Apitrek too: no expected status, no rules.
-            skip = {"reason": NOTHING_TO_CHECK_REASON}
         if not skip:
             # Needs review in Apitrek before any reply is read (a load test,
             # a misbehaving server, its own made-up login header, ...): a skip
             # with that reason, never a request with a placeholder token.
+            # Read first, as in the app ("Slow client timeout handling").
             reason = card_skip_reason({**case, "category": case.get("category") or prefix},
                                       endpoint, method, sample_etag)
             if reason:
                 skip = {"reason": reason}
+        if not skip and case_has_nothing_to_check(case):
+            # Needs review in Apitrek too: no expected status, no rules.
+            skip = {"reason": NOTHING_TO_CHECK_REASON}
         if skip:
             # Skipped in Apitrek too (e.g. a login test on a public endpoint):
             # export as a pytest skip, never a fake pass. The reason is escaped
@@ -181,8 +184,8 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
         if ep and ep != endpoint:
             url_expr = _py_str_literal(ep)
 
-        method = req.get("method")
-        method_expr = _py_str_literal(method) if method else "HTTP_METHOD"
+        case_method = req.get("method")
+        method_expr = _py_str_literal(case_method) if case_method else "HTTP_METHOD"
 
         kwargs = []
         body = req.get("body")
@@ -210,7 +213,8 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
                 f"        pytest.skip({_py_str_literal(MISBEHAVING_SERVER_REASON)})",
             ]
 
-        assertion_lines = _build_assertions_for_case(case, sample, ep or endpoint, stability)
+        assertion_lines = _build_assertions_for_case(case, sample, ep or endpoint, stability,
+                                                     request_method=case_method or method)
         if not assertion_lines:
             test_lines.append("    assert response is not None")
         else:
@@ -222,7 +226,7 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
 
 
 def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, endpoint: str,
-                              stability: Any = None) -> List[str]:
+                              stability: Any = None, method: Optional[str] = None) -> List[str]:
     """Generate test functions from AI assertion rules."""
     tests = []
     seen_names = set()
@@ -244,8 +248,11 @@ def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, end
         # The same reading as the live runner on an assertion card.
         # The guards run on the fetched sample, as in the app.
         reply = {"body": sample, "status": 200, "headers": {}} if sample is not None else None
+        if assertion.get("same_request_as"):
+            # The scenario label names the normal request (as in the app).
+            rule = without_scenario_label(rule)
         plan = plan_rule(rule, assertion_card=True, request_url=endpoint, stability=stability,
-                         reply=reply)
+                         reply=reply, request_method=method)
         skip_reason = plan.get("skip")
         if assertion.get("uses_request_of"):
             skip_reason = borrowed_value_reason(assertion["uses_request_of"])
@@ -336,7 +343,7 @@ def generate_pytest_script(endpoint: str, method: str, test_data: Dict[str, Any]
 
     if assertions:
         parts.append("\n# --- Assertions ---")
-        parts.extend(_generate_assertion_tests(assertions, sample, endpoint, stability))
+        parts.extend(_generate_assertion_tests(assertions, sample, endpoint, stability, method))
 
     if not any([positive_cases, negative_cases, edge_cases, assertions]):
         parts.append("\ndef test_endpoint_is_reachable():")

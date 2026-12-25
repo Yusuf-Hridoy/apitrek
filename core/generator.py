@@ -151,6 +151,9 @@ def _derive_default_assertions(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
                 continue
             expected = case.get("expected") or {}
             code = expected.get("status_code")
+            # Both come from this case's request; flag_borrowed_values lets
+            # them run on the normal request only when the case sends it.
+            borrowed = {"uses_request_of": case["id"]} if case.get("id") else {}
             if code and code not in seen_codes:
                 seen_codes.add(code)
                 assertions.append({
@@ -160,12 +163,14 @@ def _derive_default_assertions(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
                         f"{case.get('title') or case.get('id') or 'unknown'}"
                     ),
                     "severity": "high" if str(code).startswith("2") else "medium",
+                    **borrowed,
                 })
             for rule in expected.get("validation_rules") or []:
                 assertions.append({
                     "category": "schema",
                     "rule": str(rule),
                     "severity": "medium",
+                    **borrowed,
                 })
 
     assertions.append({"category": "schema", "rule": "Response body is valid JSON", "severity": "high"})
@@ -474,11 +479,28 @@ def _as_text(value: Any) -> str:
     return str(value)
 
 
+def _sends_the_normal_request(case: Dict[str, Any], endpoint: str, method: Optional[str],
+                              headers: Optional[Dict[str, Any]], body: Any) -> bool:
+    """True when a test case sends the same method, URL, headers and body as
+    the normal run."""
+    req = case.get("request") if isinstance(case.get("request"), dict) else {}
+    if str(req.get("method") or method or "GET").upper() != str(method or "GET").upper():
+        return False
+    if str(req.get("endpoint") or endpoint).strip() != str(endpoint).strip():
+        return False
+    own_headers = req.get("headers") or {}
+    if own_headers and {str(k).lower(): v for k, v in own_headers.items()} != \
+            {str(k).lower(): v for k, v in (headers or {}).items()}:
+        return False
+    return req.get("body") in (None, body)
+
+
 def flag_borrowed_values(
     result: Dict[str, Any],
     endpoint: str,
     headers: Optional[Dict[str, Any]] = None,
     body: Any = None,
+    method: Optional[str] = None,
 ) -> None:
     """Mark assertions whose expected value only exists in a test case's own
     request ("args.name == 'Bob'" when only TC-POS-01 sends name=Bob).
@@ -488,9 +510,15 @@ def flag_borrowed_values(
     ``uses_request_of = "<case id>"``; the runner and the exports then leave
     it unchecked and point at that test case. Values the normal request also
     sends are not flagged.
+
+    Assertions copied from a case ("Response status code is 304 for
+    scenario: …", its validation rules) already carry ``uses_request_of``.
+    When that case sends the normal request they run after all: the flag
+    becomes ``same_request_as``.
     """
     baseline = _request_values(endpoint, headers, body)
     cases = []
+    normal = set()
     for key in ("positive_test_cases", "negative_test_cases", "edge_cases"):
         for case in result.get(key) or []:
             if not isinstance(case, dict) or not case.get("id"):
@@ -499,8 +527,14 @@ def flag_borrowed_values(
             cases.append((case["id"], _request_values(
                 req.get("endpoint") or endpoint, req.get("headers"), req.get("body"),
             )))
+            if _sends_the_normal_request(case, endpoint, method, headers, body):
+                normal.add(case["id"])
     for assertion in result.get("assertions") or []:
         if not isinstance(assertion, dict) or not assertion.get("rule"):
+            continue
+        if assertion.get("uses_request_of"):
+            if assertion["uses_request_of"] in normal:
+                assertion["same_request_as"] = assertion.pop("uses_request_of")
             continue
         rule = str(assertion["rule"])
         contains = contains_rule(rule)

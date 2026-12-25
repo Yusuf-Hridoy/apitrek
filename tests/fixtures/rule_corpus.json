@@ -155,8 +155,9 @@
       "name": "Leanne Graham",
       "username": "Bret"
     },
-    "expected": "pass",
-    "is_assertion_card": true
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 10 A1: \"for an existing user\" is a case the normal run can't confirm, so Needs review"
   },
   {
     "rule": "Must return 400 for invalid IDs",
@@ -3919,7 +3920,8 @@
       },
       "expected": {
         "status_code": 400
-      }
+      },
+      "write_confirmed": true
     },
     "status": 200,
     "headers": {},
@@ -3929,8 +3931,8 @@
       "username": "Bret",
       "email": "Sincere@april.biz"
     },
-    "expected": "not_verifiable",
-    "note": "round 5 brief: D2 'oversized' input under 100 KB"
+    "expected": "fail",
+    "note": "round 5 brief: D2 'oversized' input under 100 KB | round 10 G1: the 'name' value it sends has 100+ characters, which counts as long, so the card is judged (expects 400, got 200) | round 10 E1: the POST card is confirmed by the user (write_confirmed), so it is sent"
   },
   {
     "rule": "Status code is 200 and 'name' must not be empty",
@@ -6576,5 +6578,759 @@
     "is_assertion_card": true,
     "expected": "pass",
     "note": "round 9.1: a negative decimal is compared"
+  },
+  {
+    "rule": "Response status code is 304 for scenario: Conditional GET with ETag caching",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: A1 a scenario the normal run didn't send"
+  },
+  {
+    "rule": "Response status code is 200 for scenario: Login with valid credentials",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: A1 a scenario the normal run didn't send"
+  },
+  {
+    "rule": "Must return 304 for matching ETag",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: A1 didn't send"
+  },
+  {
+    "rule": "Returns 201 when a user is created",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: A1 only applies when"
+  },
+  {
+    "rule": "If the resource is unchanged the server returns 304",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: A1 only applies if"
+  },
+  {
+    "rule": "POST must return 201",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: A2 another method"
+  },
+  {
+    "rule": "DELETE must return 204",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: A2 another method"
+  },
+  {
+    "rule": "PUT must return 200",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: A2 another method"
+  },
+  {
+    "rule": "Status code is 304",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "fail",
+    "note": "round 10: A4 a bare status keeps its verdict"
+  },
+  {
+    "rule": "Response status code is 304",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "fail",
+    "note": "round 10: A4 a bare status keeps its verdict"
+  },
+  {
+    "rule": "Must return 200",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10: A4 a bare status keeps its verdict"
+  },
+  {
+    "rule": "Expected HTTP 201",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "fail",
+    "note": "round 10: A4 a bare status keeps its verdict"
+  },
+  {
+    "case": {
+      "id": "TC-AST-01",
+      "rule": "Response status code is 200 for scenario: Valid GET request returns success",
+      "same_request_as": "TC-POS-01",
+      "expected": {}
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10: A3 the case sends the normal request"
+  },
+  {
+    "case": {
+      "id": "TC-AST-02",
+      "rule": "Response status code is 304 for scenario: Conditional GET with ETag caching",
+      "uses_request_of": "TC-NEG-01",
+      "expected": {}
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: A3 the case sends another request"
+  },
+  {
+    "rule": "Response must be an array where each item contains exactly the fields postId (integer) and id (integer)",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus"
+      }
+    ],
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "fail",
+    "note": "round 10: B extra fields name, email, body"
+  },
+  {
+    "rule": "Response must be an array where each item contains exactly the fields postId (integer), id (integer), name (string), email (string), body (string)",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "postId": 1,
+        "id": 1,
+        "name": "id labore",
+        "email": "Eliseo@gardner.biz",
+        "body": "laudantium"
+      },
+      {
+        "postId": 1,
+        "id": 2,
+        "name": "quo vero",
+        "email": "Jayne_Kuhic@sydney.com",
+        "body": "est natus"
+      }
+    ],
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10: B all five fields with types"
+  },
+  {
+    "rule": "The response object has only the keys id, name",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "fail",
+    "note": "round 10: B extra field 'email'"
+  },
+  {
+    "rule": "the response must contain the fields id, name and nothing else",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10: B exact key set"
+  },
+  {
+    "rule": "the response must contain the fields id, name and nothing else",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "fail",
+    "note": "round 10: B extra field 'email'"
+  },
+  {
+    "rule": "each item contains exactly the fields id, name; additional fields are allowed",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "id": 1,
+        "name": "a"
+      }
+    ],
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: B the rule contradicts itself"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Response with unexpected extra field",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: C a reply of the wrong shape needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Response contains an unknown extra property",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: C a reply of the wrong shape needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Response with wrong data type for id",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: C a reply of the wrong shape needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Response is HTML instead of JSON",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: C a reply of the wrong shape needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Empty response body from server",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: C a reply of the wrong shape needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Response has null values in optional fields",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: C a reply of the wrong shape needs a mock server"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Request with extra query parameter",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10: C request-side wording still runs"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Unexpected extra query parameter for forward compatibility",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10: C request-side wording still runs"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Empty string for 'name'",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10: C request-side wording still runs"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Missing required 'name' query parameter",
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10: C request-side wording still runs"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Bad gateway",
+      "expected": {
+        "status_code": [
+          502,
+          503
+        ]
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: C 502/503 needs a mock server, not a load tool"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Burst of 100 rapid sequential GET requests",
+      "expected": {
+        "status_code": 200,
+        "validation_rules": [
+          "no 429 Too Many Requests responses"
+        ]
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: D the inner line isn't checked either"
+  },
+  {
+    "rule": "no 429 Too Many Requests responses",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10: D on its own the line is still judged"
+  },
+  {
+    "case": {
+      "id": "TC-EDG-60",
+      "category": "edge",
+      "title": "Excessively long numeric ID",
+      "expected": {
+        "status_code": 400
+      },
+      "request": {
+        "endpoint": "https://x.io/users/9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "request_url": "https://x.io/users/1",
+    "expected": "fail",
+    "note": "round 10: G1 a 100-digit id counts as long"
+  },
+  {
+    "rule": "Field 'email' must match RFC‑5322 email pattern; any deviation is a failure.",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a",
+      "email": "a@b.co"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10: G2 the deviation phrase is dropped"
+  },
+  {
+    "rule": "GET /comments must return 200 for valid postId values and 400 for malformed or missing postId",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [],
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: G3 two cases in one rule"
+  },
+  {
+    "rule": "Under a burst of 100 requests, server must not emit HTTP 429 Too Many Requests",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {},
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "not_verifiable",
+    "note": "round 10: G4 the load-tool message"
+  },
+  {
+    "rule": "All returned objects must have postId equal to the queried value",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "postId": 1
+      },
+      {
+        "postId": 1
+      }
+    ],
+    "is_assertion_card": true,
+    "request_url": "https://x.io/comments?postId=1",
+    "expected": "pass",
+    "note": "round 10: G5 compared with the query value"
+  },
+  {
+    "rule": "All returned objects must have postId equal to the queried value",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "postId": 1
+      },
+      {
+        "postId": 2
+      }
+    ],
+    "is_assertion_card": true,
+    "request_url": "https://x.io/comments?postId=1",
+    "expected": "fail",
+    "note": "round 10: G5 compared with the query value"
+  },
+  {
+    "rule": "'id' must be present, 'price' must be exactly 9.5",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "price": 9.5
+    },
+    "is_assertion_card": true,
+    "request_url": "https://x.io/users/1",
+    "expected": "pass",
+    "note": "round 10: F11 a comma joins two field checks"
   }
 ]

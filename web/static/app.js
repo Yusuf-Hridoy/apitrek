@@ -984,7 +984,67 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
-    async function executeOne(entry) {
+    // A card may send a write method the user didn't choose ("DELETE to a
+    // read-only endpoint" on a GET run). It is sent only after the user
+    // confirms; the server refuses it otherwise.
+    const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
+
+    function unchosenWriteMethod(entry) {
+        const chosen = (document.getElementById('method').value || 'GET').toUpperCase();
+        const req = entry.data.request || {};
+        const sent = String(req.method || chosen).toUpperCase();
+        return WRITE_METHODS.includes(sent) && sent !== chosen ? sent : null;
+    }
+
+    function notSentWriteResult(entry, method) {
+        return {
+            decided_in_browser: true,
+            passed: false,
+            outcome: 'not_run',
+            expected_status: entry.data.expected ? entry.data.expected.status_code ?? null : null,
+            actual_status: null,
+            assertion_results: [],
+            actual_response_preview: '',
+            error_message: `Not sent: Apitrek doesn't send a ${method} you didn't choose.`,
+        };
+    }
+
+    // "3 tests send DELETE or PUT to your API. Send them?" Resolves true to
+    // send them, false to leave them not run.
+    function confirmWrites(entries, beforeEl) {
+        return new Promise((resolve) => {
+            const slot = confirmSlot('writeConfirmPanel', beforeEl);
+            beforeEl.before(slot);
+            const methods = [...new Set(entries.map(unchosenWriteMethod))];
+            const joined = methods.length > 1
+                ? `${methods.slice(0, -1).join(', ')} or ${methods[methods.length - 1]}`
+                : methods[0];
+            const msg = document.createElement('p');
+            msg.className = 'scan-confirm-msg';
+            msg.textContent = entries.length === 1
+                ? `1 test sends ${joined} to your API. Send it?`
+                : `${entries.length} tests send ${joined} to your API. Send them?`;
+            const done = (send) => {
+                slot.classList.add('hidden');
+                resolve(send);
+            };
+            const sendBtn = document.createElement('button');
+            sendBtn.type = 'button';
+            sendBtn.className = 'btn-danger';
+            sendBtn.textContent = 'Send';
+            sendBtn.addEventListener('click', () => done(true));
+            const skipBtn = document.createElement('button');
+            skipBtn.type = 'button';
+            skipBtn.className = 'btn-secondary';
+            skipBtn.textContent = "Don't send";
+            skipBtn.addEventListener('click', () => done(false));
+            slot.innerHTML = '';
+            slot.append(msg, sendBtn, skipBtn);
+            slot.classList.remove('hidden');
+        });
+    }
+
+    async function executeOne(entry, writeConfirmed = false) {
         const { headers, body } = getRequestExtras();
         // Base64, like the exports: SQL-injection and path-traversal cards
         // would otherwise be blocked by the hosting firewall.
@@ -996,7 +1056,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 method: document.getElementById('method').value,
                 headers,
                 body,
-                test_case: { ...entry.data, category: entry.category },
+                test_case: {
+                    ...entry.data,
+                    category: entry.category,
+                    ...(writeConfirmed ? { write_confirmed: true } : {}),
+                },
                 session_id: lastSessionId,
                 sample_etag: (lastResult && lastResult.sample_etag) || null,
             }),
@@ -1015,10 +1079,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function runSingleTest(entry) {
         hideError();
+        const write = entry.data.skip ? null : unchosenWriteMethod(entry);
+        if (write && !(await confirmWrites([entry], entry.el))) {
+            applyExecutionResult(entry, notSentWriteResult(entry, write));
+            refreshFunctionalScorecard();
+            return;
+        }
         entry.runBtn.disabled = true;
         entry.runBtn.textContent = 'Running...';
         try {
-            const result = entry.data.skip ? skippedResult(entry) : await executeOne(entry);
+            const result = entry.data.skip ? skippedResult(entry) : await executeOne(entry, Boolean(write));
             applyExecutionResult(entry, result);
             refreshFunctionalScorecard();
             validateContract(result);
@@ -1081,6 +1151,9 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         hideError();
+        // Ask once before any write method the user didn't choose is sent.
+        const writes = caseCards.filter((e) => !e.data.skip && unchosenWriteMethod(e));
+        const sendWrites = writes.length ? await confirmWrites(writes, runAllBtn) : false;
         executionSummary.classList.add('hidden');
         executionProgress.classList.remove('hidden');
         setExecutionUiDisabled(true);
@@ -1094,7 +1167,15 @@ document.addEventListener('DOMContentLoaded', () => {
             executionProgressText.textContent = `Running test ${i + 1} of ${total}...`;
             executionProgressFill.style.width = `${(i / total) * 100}%`;
             try {
-                const result = entry.data.skip ? skippedResult(entry) : await executeOne(entry);
+                const write = entry.data.skip ? null : unchosenWriteMethod(entry);
+                let result;
+                if (entry.data.skip) {
+                    result = skippedResult(entry);
+                } else if (write && !sendWrites) {
+                    result = notSentWriteResult(entry, write);
+                } else {
+                    result = await executeOne(entry, Boolean(write));
+                }
                 applyExecutionResult(entry, result);
                 if (result.history_saved === false) unsavedResults += 1;
                 lastExecution = result;
@@ -2369,6 +2450,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     grounding: stored.grounding || null,
                     stability: stored.stability || null,
                     uses_request_of: stored.uses_request_of || null,
+                    same_request_as: stored.same_request_as || null,
                 });
                 return;
             }
