@@ -1,0 +1,116 @@
+"""
+Round 10.2: a card about what the server sends back can't PASS on its status
+alone. A reply-subject title ("Backend leaks a stack trace in the body"),
+a 2xx expected status and no other rule line that was judged → Needs review.
+A status that FAILED stays FAILED; a judged rule line keeps the verdict.
+"""
+import json
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+import pytest
+
+from core import test_executor
+from core.test_executor import execute_test_case
+from exports.postman_generator import generate_postman_collection
+from exports.python_test_generator import generate_pytest_script
+
+USER = {"id": 1, "name": "a"}
+STATUS_ONLY = ("This test is about what the server sends back, but only the status could be "
+               "checked. Check the reply yourself, or use a mock server for an unusual reply.")
+
+
+def run_card(title, expects=200, status=200, rules=None):
+    reply = MagicMock()
+    reply.status_code = status
+    reply.headers = {"Content-Type": "application/json"}
+    reply.text = json.dumps(USER)
+    reply.json.return_value = USER
+    expected = {"status_code": expects}
+    if rules:
+        expected["validation_rules"] = rules
+    case = {"id": "TC-1", "category": "positive", "title": title, "expected": expected}
+    with patch.object(test_executor, "safe_request", return_value=reply):
+        return execute_test_case(case, "https://x.io/users/1", "GET")
+
+
+def details(result):
+    return " ".join(a.get("detail", "") for a in result["assertion_results"])
+
+
+@pytest.mark.parametrize("title", [
+    "Backend leaks a stack trace in the body",
+    "Service hands back an array where an object is expected",
+    "Upstream yields a body with mixed encodings",
+    "Payload includes keys in snake_case and camelCase at once",
+    "Server returns 200 with user details",
+])
+def test_status_only_reply_card_is_needs_review(title):
+    result = run_card(title)
+    assert result["outcome"] == "needs_review"
+    assert STATUS_ONLY in details(result)
+
+
+@pytest.mark.parametrize("title,rule", [
+    ("Response includes all expected fields", "response contains keys: id, name"),
+    ("Server returns 200 with user details", "'id' equals 1"),
+])
+def test_a_judged_rule_line_keeps_the_verdict(title, rule):
+    result = run_card(title, rules=[rule])
+    assert result["outcome"] == "passed"
+    assert STATUS_ONLY not in details(result)
+
+
+def test_a_failed_rule_line_still_fails():
+    assert run_card("Server returns 200 with user details", rules=["'id' equals 2"])["outcome"] == "failed"
+
+
+def test_other_lines_all_needs_review_is_still_needs_review():
+    result = run_card("Server returns 200 with user details", rules=["'email' must be a valid string"])
+    assert result["outcome"] == "needs_review"
+    assert STATUS_ONLY in details(result)
+
+
+def test_not_2xx_runs_normally():
+    assert run_card("Server returns 404 for unknown user", expects=404, status=404)["outcome"] == "passed"
+
+
+def test_no_reply_subject_is_unchanged():
+    assert run_card("Retrieve existing user with ID 1")["outcome"] == "passed"
+
+
+def test_a_failed_status_stays_failed():
+    result = run_card("Backend leaks a stack trace in the body", status=500)
+    assert result["outcome"] == "failed"
+    assert STATUS_ONLY not in details(result)
+
+
+def _export(cases):
+    data = {"positive_test_cases": cases}
+    script = generate_pytest_script("https://x.io/users/1", "GET", data)
+    collection = generate_postman_collection("https://x.io/users/1", "GET", data)
+    return script, collection
+
+
+def test_exports_skip_a_status_only_reply_card():
+    script, collection = _export([
+        {"id": "TC-1", "title": "Backend leaks a stack trace in the body", "expected": {"status_code": 200}},
+        {"id": "TC-2", "title": "Server returns 200 with user details",
+         "expected": {"status_code": 200,
+                      "validation_rules": ["'id' must be present when the user is an admin"]}}])
+    assert script.count(f"@pytest.mark.skip(reason={STATUS_ONLY!r})") == 2
+    assert collection.count(json.dumps(STATUS_ONLY)[1:-1]) == 2
+
+
+def test_exports_run_the_other_cards():
+    script, collection = _export([
+        {"id": "TC-1", "title": "Server returns 200 with user details",
+         "expected": {"status_code": 200, "validation_rules": ["'id' equals 1"]}},
+        {"id": "TC-2", "title": "Server returns 404 for unknown user", "expected": {"status_code": 404}},
+        {"id": "TC-3", "title": "Retrieve existing user with ID 1", "expected": {"status_code": 200}}])
+    assert "pytest.mark.skip" not in script
+    assert STATUS_ONLY not in collection

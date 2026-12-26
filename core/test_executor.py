@@ -261,6 +261,23 @@ def _reply_side_title(title: str) -> bool:
     return not _BODY_SUBJECT_RE.search(title) or bool(_CAME_BACK_RE.search(title))
 
 
+# Round 10.2: a card about what the server sends back can't PASS on its
+# status alone, whatever words its title uses.
+STATUS_ONLY_REPLY_REASON = (
+    "This test is about what the server sends back, but only the status could be checked. "
+    "Check the reply yourself, or use a mock server for an unusual reply."
+)
+
+
+def reply_subject_2xx_card(test_case: Dict[str, Any]) -> bool:
+    """True for a card whose title's subject is the reply ("Backend leaks a
+    stack trace in the body") and that expects only 2xx codes."""
+    if test_case.get("rule") or not _REPLY_SUBJECT_RE.search(str(test_case.get("title") or "")):
+        return False
+    codes = _normalize_expected_status(_get_expected_status(test_case)) or []
+    return bool(codes) and all(isinstance(c, int) and 200 <= c < 300 for c in codes)
+
+
 _MISSING_FIELD_TITLE_RE = re.compile(r"\bmissing\s+(?:mandatory|required)\s+field\b", re.IGNORECASE)
 _REPLY_TITLE_RE = re.compile(r"\b(?:response|schema)\b", re.IGNORECASE)
 MISBEHAVING_SERVER_REASON = (
@@ -2037,13 +2054,15 @@ def execute_test_case(
         except ValueError:
             response_data = None
 
+        status_entry = None
         if expected_codes:
             joined = " or ".join(str(c) for c in expected_codes)
-            assertion_results.append({
+            status_entry = {
                 "assertion": f"Status code is {joined}",
                 "passed": actual_status in expected_codes,
                 "detail": f"Expected HTTP {joined}, got {actual_status}",
-            })
+            }
+            assertion_results.append(status_entry)
 
         if unjudged_reason is None and not 500 <= actual_status < 600 \
                 and expects_only_5xx(test_case, expected_codes):
@@ -2080,6 +2099,16 @@ def execute_test_case(
             assertion_results.append({
                 "assertion": rule, "passed": ok, "detail": detail, "verifiable": verifiable,
             })
+
+        if unjudged_reason is None and status_entry is not None and status_entry["passed"] \
+                and reply_subject_2xx_card(test_case):
+            # Only the status was judged: a status-only PASS says nothing
+            # about the reply this card is about. A failed status stays failed.
+            others = [a for a in assertion_results
+                      if a.get("kind") != "info" and a is not status_entry]
+            if all(a.get("verifiable") is False for a in others):
+                status_entry["verifiable"] = False
+                status_entry["detail"] = f"{status_entry['detail']} · {STATUS_ONLY_REPLY_REASON}"
 
         # Cases from the assertions list carry their own free-text rule
         if test_case.get("rule"):

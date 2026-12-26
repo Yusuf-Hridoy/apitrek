@@ -19,7 +19,7 @@ from core.test_executor import (
     expects_only_5xx,
     export_request_headers,
 )
-from exports.rule_translator import plan_rule, postman_lines
+from exports.rule_translator import plan_rule, postman_lines, status_only_reply_reason
 
 
 def _parse_url(url: str) -> Dict[str, Any]:
@@ -157,6 +157,12 @@ def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method
         # caller sets the case's category from its section. Read before
         # "nothing to check", as in the app.
         reason = card_skip_reason(case, default_endpoint, default_method, sample_etag)
+        script_lines = [
+            f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {reason}")}, function () {{}});',
+        ]
+    elif status_only_reply_reason(case, endpoint, method):
+        # A reply-subject card with nothing but its status to check.
+        reason = status_only_reply_reason(case, endpoint, method)
         script_lines = [
             f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {reason}")}, function () {{}});',
         ]

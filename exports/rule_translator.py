@@ -90,6 +90,7 @@ from core.assertion_rules import (
     unquoted_named_target,
     unwrap_field_path,
 )
+from core.test_executor import STATUS_ONLY_REPLY_REASON, reply_subject_2xx_card
 
 NOT_VERIFIABLE_REASON = "Rule not mechanically verifiable — manual review recommended"
 _TYPE_ORDER = ("string", "number", "integer", "boolean", "array", "object")
@@ -107,6 +108,21 @@ def _leftover_reason(leftover: str) -> str:
     if condition:
         return _conditional_reason(condition.group("lead").lower(), condition.group("rest"))
     return f'Not checked: "{leftover}". So this rule needs a manual look.'
+
+
+def status_only_reply_reason(case: Dict[str, Any], request_url: Optional[str] = None,
+                             request_method: Optional[str] = None) -> Optional[str]:
+    """As in the app: a card about what the server sends back, expecting
+    2xx, whose rules are all skips (or that has none) can't pass on its
+    status alone, so the export skips it with the same reason."""
+    if not reply_subject_2xx_card(case):
+        return None
+    expected = case.get("expected") or {}
+    for rule in expected.get("validation_rules") or []:
+        if "skip" not in plan_rule(rule, assertion_card=False, request_url=request_url,
+                                   request_method=request_method):
+            return None
+    return STATUS_ONLY_REPLY_REASON
 
 
 # --- planning -------------------------------------------------------------------

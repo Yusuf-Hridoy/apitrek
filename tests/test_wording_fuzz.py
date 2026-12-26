@@ -492,7 +492,68 @@ def test_cards_that_need_a_faked_reply():
         tally.counts[OUTCOME[result["outcome"]]] += 1
         if result["outcome"] != "passed":
             tally.wrong["P1"].append(f"{title} (should run: {result['outcome']})")
+    # Round 10.2: a reply-subject card can't PASS on its status alone.
+    for title in STATUS_ONLY_REPLY:
+        tally.rules += 1
+        result = _run_reply_card(title, 200)
+        tally.counts[OUTCOME[result["outcome"]]] += 1
+        details = " ".join(a.get("detail", "") for a in result["assertion_results"])
+        if result["outcome"] != "needs_review" or STATUS_ONLY_REPLY_REASON not in details:
+            tally.wrong["P2"].append(f"{title} (status only: {result['outcome']})")
+        for rule, outcome in (("'id' equals 1", "passed"), ("'id' equals 2", "failed"),
+                              ("'email' must be a valid string", "needs_review")):
+            tally.rules += 1
+            result = _run_reply_card(title, 200, rule)
+            tally.counts[OUTCOME[result["outcome"]]] += 1
+            if result["outcome"] != outcome:
+                tally.wrong["P2" if result["outcome"] == "passed" else "P1"].append(
+                    f"{title} + {rule} ({result['outcome']}, should be {outcome})")
+        tally.rules += 1
+        result = _run_reply_card(title, 500)
+        tally.counts[OUTCOME[result["outcome"]]] += 1
+        if result["outcome"] != "failed":
+            tally.wrong["P2"].append(f"{title} (status 500: {result['outcome']})")
+    for title, expects in (("Server returns 404 for unknown user", 404),
+                           ("Retrieve existing user with ID 1", 200), ("Request page 2", 200)):
+        tally.rules += 1
+        result = _run_reply_card(title, expects, expects=expects)
+        tally.counts[OUTCOME[result["outcome"]]] += 1
+        if result["outcome"] != "passed":
+            tally.wrong["P1"].append(f"{title} (should run: {result['outcome']})")
     tally.finish()
+
+
+STATUS_ONLY_REPLY_REASON = (
+    "This test is about what the server sends back, but only the status could be checked. "
+    "Check the reply yourself, or use a mock server for an unusual reply.")
+STATUS_ONLY_REPLY = [
+    "Backend leaks a stack trace in the body",
+    "Service hands back an array where an object is expected",
+    "Upstream yields a body with mixed encodings",
+    "Payload includes keys in snake_case and camelCase at once",
+    "Response includes all expected fields", "Server returns 200 with user details",
+    # Round 10.2: ten more.
+    "Server answers with a list of users", "API delivers the user profile",
+    "Backend sends the account summary", "Gateway forwards the user record",
+    "Upstream provides the order history", "Service hands back the cart contents",
+    "Reply carries the session details", "Payload holds the user's settings",
+    "JSON lists every enabled feature", "Response shows the user's latest posts",
+]
+
+
+def _run_reply_card(title, status, rule=None, expects=200):
+    body = {"id": 1, "name": "a"}
+    reply = MagicMock()
+    reply.status_code = status
+    reply.headers = {"Content-Type": "application/json"}
+    reply.text = json.dumps(body)
+    reply.json.return_value = body
+    expected = {"status_code": expects}
+    if rule:
+        expected["validation_rules"] = [rule]
+    case = {"id": "TC-1", "category": "positive", "title": title, "expected": expected}
+    with patch.object(test_executor, "safe_request", return_value=reply):
+        return execute_test_case(case, "https://x.io/users/1", "GET")
 
 
 OUTCOME = {"passed": "PASS", "failed": "FAIL", "needs_review": "NV", "not_run": "NV",

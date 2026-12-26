@@ -19,7 +19,7 @@ from core.test_executor import (
     expects_only_5xx,
     export_request_headers,
 )
-from exports.rule_translator import PY_HELPERS, plan_rule, pytest_lines
+from exports.rule_translator import PY_HELPERS, plan_rule, pytest_lines, status_only_reply_reason
 
 
 def _py_str_literal(value: str) -> str:
@@ -154,6 +154,13 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
             # Read first, as in the app ("Slow client timeout handling").
             reason = card_skip_reason({**case, "category": case.get("category") or prefix},
                                       endpoint, method, sample_etag)
+            if reason:
+                skip = {"reason": reason}
+        if not skip:
+            # A reply-subject card with nothing but its status to check.
+            req = case.get("request", {}) or {}
+            reason = status_only_reply_reason(case, req.get("endpoint") or endpoint,
+                                              req.get("method") or method)
             if reason:
                 skip = {"reason": reason}
         if not skip and case_has_nothing_to_check(case):
