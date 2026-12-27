@@ -1542,10 +1542,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const statusCls =
                 verdict === 'Vulnerable' ? 'status-vulnerable' :
                 verdict === 'Secure' ? 'status-secure' :
-                verdict === 'Needs Review' ? 'status-review' : 'status-error';
+                verdict === 'Needs Review' || verdict === 'Not Run' ? 'status-review' : 'status-error';
             const rowCls =
                 verdict === 'Vulnerable' ? 'finding-vulnerable' :
-                verdict === 'Needs Review' ? 'finding-review' : 'finding-secure';
+                verdict === 'Needs Review' || verdict === 'Not Run' ? 'finding-review' : 'finding-secure';
             const owaspShort = (f.owasp_category || '').split(' - ')[0];
             // Content-based checks (headers, error disclosure) are judged on the
             // response body/headers, not the status code — show the reason there.

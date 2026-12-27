@@ -6,6 +6,7 @@ an optional sample response — no LLM required. Used as the resilience floor wh
 all AI providers fail, so the tool never hard-fails.
 """
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit, urlunsplit
 
 
 def _numeric_path_id(endpoint: str) -> Optional[str]:
@@ -23,6 +24,21 @@ def _replace_path_id(endpoint: str, old_id: str, new_id: str) -> str:
     import re
 
     return re.sub(rf"/{re.escape(old_id)}(?=[/?#]|$)", f"/{new_id}", endpoint, count=1)
+
+
+def _with_path_segment(endpoint: str, segment: str) -> str:
+    """The endpoint with one more path segment: added to the path, before
+    any query ("…/get/99999?name=alice")."""
+    parts = urlsplit(endpoint)
+    return urlunsplit(parts._replace(path=parts.path.rstrip("/") + "/" + segment))
+
+
+def _with_query_param(endpoint: str, name: str, value: str) -> str:
+    """The endpoint with one more query parameter, joined to the existing
+    query with "&"."""
+    parts = urlsplit(endpoint)
+    extra = f"{name}={value}"
+    return urlunsplit(parts._replace(query=f"{parts.query}&{extra}" if parts.query else extra))
 
 
 def _top_level_fields(sample: Any) -> List[str]:
@@ -169,7 +185,7 @@ def generate_deterministic_cases(
     if object_id:
         missing_endpoint = _replace_path_id(endpoint, object_id, "99999")
     else:
-        missing_endpoint = endpoint.rstrip("/") + "/99999"
+        missing_endpoint = _with_path_segment(endpoint, "99999")
     negative.append({
         "id": "TC-NEG-03",
         "title": "Request for a non-existent resource",
@@ -221,7 +237,7 @@ def generate_deterministic_cases(
             "title": "Boundary value in query parameter",
             "description": "Send a very long query value to test input length handling.",
             "category": "edge",
-            "request": {"endpoint": endpoint + "?q=" + "A" * 5000, "method": method},
+            "request": {"endpoint": _with_query_param(endpoint, "q", "A" * 5000), "method": method},
             "expected": {"status_code": 200, "validation_rules": []},
             "source": "deterministic",
         })

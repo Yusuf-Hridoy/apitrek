@@ -61,7 +61,11 @@ def status_detail(result):
      "Expected HTTP 404, got 404"),
     ("Server returns 400 for a non-numeric id", 400, 400, "negative", "passed",
      "Expected HTTP 400, got 400"),
-    ("Mock data: user with id 5", 200, 200, "positive", "passed", "Expected HTTP 200, got 200"),
+    # Round 11: not a mock server, but "data" is reply content: a
+    # status-only PASS isn't proof of it.
+    ("Mock data: user with id 5", 200, 200, "positive", "needs_review",
+     "Expected HTTP 200, got 200 · This test is about what the reply contains, but only the "
+     "status was checked. Check the reply yourself, or add a rule for it."),
     ("Internal error", 500, 500, "negative", "passed", "Expected HTTP 500, got 500"),
     ("Internal error", 500, 200, "negative", "needs_review",
      f"Expected HTTP 500, got 200 · {MISBEHAVING_SERVER_REASON}"),

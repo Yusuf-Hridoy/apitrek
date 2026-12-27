@@ -17,9 +17,10 @@ from core.test_executor import (
     MISBEHAVING_SERVER_REASON,
     card_skip_reason,
     expects_only_5xx,
+    expected_status_codes,
     export_request_headers,
 )
-from exports.rule_translator import plan_rule, postman_lines, status_only_reply_reason
+from exports.rule_translator import plan_rule, postman_lines, status_only_content_reason
 
 
 def _parse_url(url: str) -> Dict[str, Any]:
@@ -160,12 +161,6 @@ def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method
         script_lines = [
             f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {reason}")}, function () {{}});',
         ]
-    elif status_only_reply_reason(case, endpoint, method):
-        # A reply-subject card with nothing but its status to check.
-        reason = status_only_reply_reason(case, endpoint, method)
-        script_lines = [
-            f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {reason}")}, function () {{}});',
-        ]
     elif case_has_nothing_to_check(case):
         script_lines = [
             f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {NOTHING_TO_CHECK_REASON}")}, function () {{}});',
@@ -178,6 +173,19 @@ def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method
             skip_title = json.dumps(f"[NOT CHECKED] {title} — {MISBEHAVING_SERVER_REASON}")
             script_lines = (
                 ["if (pm.response.code < 500) {",
+                 f"    pm.test.skip({skip_title}, function () {{}});",
+                 "} else {"]
+                + ["    " + line if line else line for line in script_lines]
+                + ["}"]
+            )
+        content_reason = status_only_content_reason(case, endpoint, method)
+        if content_reason:
+            # As in the app: a card about the reply's content with nothing
+            # but its status to check. A wrong status still fails; a right
+            # one only proves the status, so it's a skip.
+            skip_title = json.dumps(f"[NOT CHECKED] {title} — {content_reason}")
+            script_lines = (
+                [f"if ({json.dumps(expected_status_codes(case))}.indexOf(pm.response.code) >= 0) {{",
                  f"    pm.test.skip({skip_title}, function () {{}});",
                  "} else {"]
                 + ["    " + line if line else line for line in script_lines]

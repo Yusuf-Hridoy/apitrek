@@ -17,6 +17,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import requests
 
 from core.auth_check import classify_auth, credential_header_names
+from core.test_executor import WRITE_METHODS, unchosen_write_reason
 from core.url_guard import safe_request, BlockedURLError
 
 REQUEST_TIMEOUT_SECONDS = 15
@@ -53,6 +54,10 @@ FINDING_VULNERABLE = "Vulnerable"
 FINDING_SECURE = "Secure"
 FINDING_NEEDS_REVIEW = "Needs Review"
 FINDING_ERROR = "Error"
+# Round 11: a check that would send a write method the user didn't choose
+# (and didn't confirm) is never sent.
+FINDING_NOT_RUN = "Not Run"
+METHOD_OVERRIDE_HEADER = "X-HTTP-Method-Override"
 
 _SSRF_SIGNALS = (
     "connection refused",
@@ -240,15 +245,17 @@ def generate_security_tests(
         "privileged endpoint path.",
     ))
     if method == "GET":
+        # Round 11: tested safely. The user's own GET is sent with an
+        # override header; a real DELETE is never sent.
         tests.append(_make_test(
             "SEC-API5-02", "API5:2023", "Medium",
-            "HTTP method override to DELETE",
-            "Send DELETE to a read-only endpoint. Unsupported methods must be "
-            "rejected, not silently honored.",
-            {"method_override": "DELETE"},
-            405,
-            "Explicitly allow-list HTTP methods per route and return 405 for "
-            "everything else.",
+            "HTTP method override header (DELETE)",
+            f"Send the normal GET with '{METHOD_OVERRIDE_HEADER}: DELETE'. The server must "
+            "ignore or reject the header, not treat the request as a DELETE.",
+            {"set_headers": {METHOD_OVERRIDE_HEADER: "DELETE"}, "check": "method_override_header"},
+            None,
+            "Don't honor method-override headers, or allow-list them per route and "
+            "return 405 for methods the route doesn't support.",
         ))
 
     # --- API6:2023 Unrestricted Access to Sensitive Business Flows ---
@@ -434,7 +441,29 @@ def execute_security_test(
     expected = test.get("expected_status")
 
     url = payload.get("modified_endpoint") or endpoint
-    req_method = payload.get("method_override") or (method or "GET").upper()
+    chosen_method = (method or "GET").upper()
+    req_method = (payload.get("method_override") or chosen_method).upper()
+    if req_method in WRITE_METHODS and req_method != chosen_method \
+            and not test.get("write_confirmed"):
+        # Never a DELETE (or POST/PUT/PATCH) the user didn't choose or confirm.
+        reason = unchosen_write_reason(req_method)
+        return {
+            "test_case_id": str(test.get("id", "")),
+            "owasp_category": test.get("owasp_category", ""),
+            "severity": test.get("severity", ""),
+            "title": test.get("title", ""),
+            "vulnerable": False,
+            "actual_status": 0,
+            "actual_response_preview": "",
+            "finding": FINDING_NOT_RUN,
+            "finding_reason": reason,
+            "remediation": test.get("remediation", ""),
+            "payload_used": payload,
+            "expected_status": expected,
+            "check_kind": payload.get("check"),
+            "duration_ms": 0,
+            "error_message": reason,
+        }
     req_headers = dict(headers or {})
     for name in payload.get("remove_headers", []):
         req_headers = {k: v for k, v in req_headers.items() if k.lower() != name.lower()}
@@ -599,6 +628,9 @@ def execute_security_test(
     elif actual_status >= 500:
         finding = FINDING_ERROR
         finding_reason = "The API returned a server error."
+    elif check == "method_override_header":
+        finding, finding_reason = _method_override_finding(
+            last, _baseline_response(endpoint, method, headers, body), chosen_method)
     elif check == "security_headers":
         present = {k.lower() for k in last.headers.keys()}
         missing = [h for h in RECOMMENDED_SECURITY_HEADERS if h not in present]
@@ -669,6 +701,38 @@ def execute_security_test(
         "duration_ms": duration_ms,
         "error_message": None,
     }
+
+
+def _reply_shape(response: Any) -> Any:
+    """The shape of a reply: its top-level keys, "list", or its text."""
+    try:
+        data = response.json()
+    except Exception:
+        return ("text", response.text)
+    if isinstance(data, dict):
+        return ("object", sorted(data))
+    if isinstance(data, list):
+        return ("list",)
+    if isinstance(data, (str, int, float, bool)) or data is None:
+        return ("value", data)
+    return ("text", response.text)
+
+
+def _method_override_finding(reply: Any, baseline: Any, method: str):
+    """Did the server obey X-HTTP-Method-Override: DELETE on a GET? A
+    rejection, or a reply shaped like the normal GET reply, says no. Any
+    other change can't be read automatically."""
+    header = f"{METHOD_OVERRIDE_HEADER}: DELETE"
+    if reply.status_code in (400, 403, 405, 501):
+        return FINDING_SECURE, f"The server rejected the {header} header ({reply.status_code})."
+    if baseline is not None and reply.status_code == baseline.status_code \
+            and _reply_shape(reply) == _reply_shape(baseline):
+        return FINDING_SECURE, (
+            f"The server ignored the {header} header: the reply matched a normal {method} reply.")
+    normal = baseline.status_code if baseline is not None else "no reply"
+    return FINDING_NEEDS_REVIEW, (
+        f"The reply changed when {header} was sent (got {reply.status_code}, a normal "
+        f"{method} got {normal}). The server may have applied DELETE; check it.")
 
 
 def calculate_risk_score(findings: List[Dict[str, Any]]) -> int:

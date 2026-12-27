@@ -109,8 +109,9 @@ def test_path_only_messages():
 # --- 3 ---------------------------------------------------------------------------------
 
 BROKEN = "https://httpbin.org/get?name=alice&age=%ZZ"
-ENCODING_REASON = ("The HTTP client fixed the broken encoding (%ZZ → %25ZZ) before sending, "
-                   "so the API never saw the malformed URL.")
+# Round 11: one message for any URL the client changed.
+ENCODING_REASON = ("The HTTP client changed the URL before sending (`name=alice&age=%ZZ` → "
+                   "`name=alice&age=%25ZZ`), so the API never saw the URL this test is about.")
 
 
 def test_prepared_url_is_what_the_client_sends():

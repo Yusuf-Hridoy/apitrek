@@ -4623,8 +4623,8 @@
     "body": {
       "id": 5
     },
-    "expected": "pass",
-    "note": "round 6.1 fix 1: 'mock data' is sample data"
+    "expected": "not_verifiable",
+    "note": "round 6.1 fix 1: 'mock data' is sample data · round 11: status-only card about reply content ('data')"
   },
   {
     "case": {
@@ -7707,5 +7707,472 @@
     "body": {},
     "expected": "pass",
     "note": "round 10.1 #1: request-side card still runs"
+  },
+  {
+    "rule": "Field 'headers' is present",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://httpbin.org/get",
+    "expected": "pass",
+    "note": "round 11 #3: a body field named 'headers'"
+  },
+  {
+    "rule": "body has field 'headers'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://httpbin.org/get",
+    "expected": "pass",
+    "note": "round 11 #3: a body field named 'headers'"
+  },
+  {
+    "rule": "Response must contain a 'headers' object",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://httpbin.org/get",
+    "expected": "pass",
+    "note": "round 11 #3: a body field named 'headers'"
+  },
+  {
+    "rule": "'headers' must be an object",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://httpbin.org/get",
+    "expected": "pass",
+    "note": "round 11 #3: a body field named 'headers'"
+  },
+  {
+    "rule": "JSON body contains 'headers' key",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://httpbin.org/get",
+    "expected": "pass",
+    "note": "round 11 #3: a body field named 'headers'"
+  },
+  {
+    "rule": "'headers' field must not be empty",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://httpbin.org/get",
+    "expected": "pass",
+    "note": "round 11 #3: a body field named 'headers'"
+  },
+  {
+    "rule": "Must not contain a 'headers' field",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "is_assertion_card": true,
+    "request_url": "https://httpbin.org/get",
+    "expected": "fail",
+    "note": "round 11 #3: a body field named 'headers'"
+  },
+  {
+    "rule": "userId of every item equals 1",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "userId": 1
+      },
+      {
+        "userId": 1
+      }
+    ],
+    "is_assertion_card": true,
+    "request_url": "https://httpbin.org/get",
+    "expected": "pass",
+    "note": "round 11 #6: X of every item"
+  },
+  {
+    "rule": "userId of every item equals 1",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "userId": 1
+      },
+      {
+        "userId": 2
+      }
+    ],
+    "is_assertion_card": true,
+    "request_url": "https://httpbin.org/get",
+    "expected": "fail",
+    "note": "round 11 #6: X of every item"
+  },
+  {
+    "rule": "GET /comments must return 200 for valid postId values",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "postId": 1
+      }
+    ],
+    "is_assertion_card": true,
+    "request_url": "https://jsonplaceholder.typicode.com/comments?postId=1",
+    "expected": "pass",
+    "note": "round 11 #6: a valid value the normal run sent"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Password returned in response",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 11 #1: status-only content card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "PII exposed in response",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 11 #1: status-only content card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Sensitive data exposure",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 11 #1: status-only content card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Null value returned for required field",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 11 #1: status-only content card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Server returns 200 for a valid user",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "pass",
+    "note": "round 11 #1: status-only card not about content"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Retrieve existing user with ID 1",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "pass",
+    "note": "round 11 #1: status-only card not about content"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Harmless extra query parameter",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "pass",
+    "note": "round 11 #1: status-only card not about content"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Password returned in response",
+      "expected": {
+        "status_code": 200,
+        "validation_rules": [
+          "Must not expose a 'password' field"
+        ]
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "pass",
+    "note": "round 11 #1: a judged rule line keeps the verdict"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Response with unexpected extra field",
+      "expected": {
+        "status_code": 200,
+        "validation_rules": [
+          "Field 'email' is present"
+        ]
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "pass",
+    "note": "round 11 #1: Chrome Issue 8, fourth case"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Password returned in response",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 500,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "fail",
+    "note": "round 11 #1: a failed status stays failed"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-1",
+      "category": "edge",
+      "title": "Age exceeds 32-bit integer limit",
+      "request": {
+        "endpoint": "https://httpbin.org/get?name=alice&age=9999999999"
+      },
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "fail",
+    "note": "round 11 #6: numeric-limit card runs"
+  },
+  {
+    "case": {
+      "id": "TC-EDGE-2",
+      "category": "edge",
+      "title": "Retry after simulated 502 Bad Gateway",
+      "description": "Simulate a 502 from the upstream and verify the client retries with backoff.",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 11 #6: mock-server message"
+  },
+  {
+    "case": {
+      "id": "TC-NEG-1",
+      "category": "negative",
+      "title": "Raw space in the query",
+      "request": {
+        "endpoint": "https://httpbin.org/get?name=alice age=30"
+      },
+      "expected": {
+        "status_code": 400
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "email": "a@b.co"
+    },
+    "expected": "not_verifiable",
+    "note": "round 11 #4: the client changed the URL"
   }
 ]

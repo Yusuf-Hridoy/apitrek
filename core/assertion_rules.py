@@ -936,6 +936,31 @@ def unwrap_field_path(dotted: str) -> Optional[str]:
     return None
 
 
+# Round 11: a quoted name that sounds like part of the HTTP reply ("headers",
+# "status", "cookies") is a body field when the rule says field / key /
+# object / body / property, when the body has that key at the top level, or
+# when "header" appears only inside the name. httpbin's /get has a
+# "headers" object in its body.
+_HEADER_LIKE_NAMES = {"headers", "header", "cookies", "cookie", "status"}
+_BODY_FIELD_WORD_RE = re.compile(
+    r"\b(?:fields?|keys?|objects?|body|propert(?:y|ies)|attributes?)\b", re.IGNORECASE)
+_HEADER_WORD_RE = re.compile(r"\bheaders?\b", re.IGNORECASE)
+
+
+def header_like_body_field(rule: str, target: Any, body: Any = None) -> bool:
+    """True when a rule about ``target`` named like "headers" means the body
+    field, not the HTTP headers."""
+    name = str(unwrap_field_path(str(target)) or target)
+    if name.lower() not in _HEADER_LIKE_NAMES:
+        return False
+    if _BODY_FIELD_WORD_RE.search(str(rule)):
+        return True
+    if isinstance(body, dict) and name in body:
+        return True
+    rest = re.sub(r"(['\"`])" + re.escape(name) + r"\1", " ", str(rule), flags=re.IGNORECASE)
+    return not _HEADER_WORD_RE.search(rest)
+
+
 def _walk(data: Any, dotted: str) -> Tuple[bool, Any]:
     current = data
     for segment in str(dotted).split("."):
@@ -1226,8 +1251,30 @@ def status_not_sent_reason(rule: str, codes: List[Any]) -> str:
     return ERROR_CODE_ON_CARD_REASON.format(codes=codes_text(codes))
 
 
+# Round 11: "… for valid postId values" on a run that sent a postId: the
+# normal run is that case (the user's own request uses a valid value).
+_VALID_SENT_VALUE_RE = re.compile(
+    r"\s+for\s+(?:a\s+|an\s+|any\s+)?valid\s+['\"]?(?P<name>[A-Za-z_][\w-]*)['\"]?"
+    r"(?:\s+(?:values?|ids?|parameters?|params?|inputs?))?(?=\s*(?:[.;,]|$))",
+    re.IGNORECASE,
+)
+
+
+def without_sent_valid_value(rule: str, request_url: Optional[str]) -> str:
+    """The rule without "for valid <name> (values)" when the request sent a
+    non-empty <name> query parameter, else the rule unchanged."""
+    match = _VALID_SENT_VALUE_RE.search(str(rule))
+    if not match or not request_url:
+        return str(rule)
+    sent = dict(parse_qsl(urlsplit(str(request_url)).query, keep_blank_values=True))
+    if not str(sent.get(match.group("name"), "")).strip():
+        return str(rule)
+    return str(rule)[:match.start()] + str(rule)[match.end():]
+
+
 def status_scope_reason(rule: str, names: List[Any], codes: List[Any], assertion_card: bool,
-                        request_method: Optional[str] = None) -> Optional[str]:
+                        request_method: Optional[str] = None,
+                        request_url: Optional[str] = None) -> Optional[str]:
     """Why a status check that ran doesn't answer the rule, or None.
 
     - The rule names another method ("POST must return 201" on a GET run).
@@ -1240,6 +1287,7 @@ def status_scope_reason(rule: str, names: List[Any], codes: List[Any], assertion
     named = set(_HTTP_METHOD_RE.findall(_blank_pattern(text, _URL_RE)))
     if named and method not in named:
         return status_not_sent_reason(text, codes)
+    text = without_sent_valid_value(text, request_url)
     if not assertion_card or leftover_text(text, names, "status", strict=True) is None:
         return None
     if leftover_text(text, names, "status") is not None:
@@ -1679,6 +1727,16 @@ _DEVIATION_RE = re.compile(
 )
 
 
+# Round 11: "userId of every item equals 1" is "each item: userId equals 1".
+# Generic words ("the value of every item") are left alone.
+_OF_EVERY_ITEM_RE = re.compile(
+    r"^\s*(?:the\s+)?(?P<field>'[^']+'|\"[^\"]+\"|(?!(?:values?|fields?|type|length|size|"
+    r"count|number)\b)[A-Za-z_][\w.]*)(?:\s+(?:field|property|attribute|key))?\s+of\s+"
+    r"(?:each|every)\s+(?:items?|objects?|entry|entries|elements?|records?)\b\s*(?P<rest>\S.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
 def normalize_rule(rule: Any) -> str:
     """The one cleanup every rule gets before any parsing (runner, grounding
     and exports): Unicode hyphens and dashes become "-", non-breaking spaces
@@ -1691,7 +1749,8 @@ def normalize_rule(rule: Any) -> str:
     text = _SMART_DOUBLE_RE.sub('"', text)
     text = _EXAMPLE_ASIDE_RE.sub("", text)
     text = _DEVIATION_RE.sub("", text)
-    return _PURPOSE_RE.sub("", text)
+    text = _PURPOSE_RE.sub("", text)
+    return _OF_EVERY_ITEM_RE.sub(r"each item: \g<field> \g<rest>", text)
 
 
 # --- rules that describe another scenario --------------------------------------

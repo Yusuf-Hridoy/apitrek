@@ -75,10 +75,15 @@ def test_always_generates_auth_and_misconfig_tests():
 
 
 def test_method_override_only_for_get():
+    # Round 11: tested with the override header on the user's GET, never a
+    # real DELETE.
     get_tests = generate_security_tests(ENDPOINT, "GET")
-    assert any(t["payload"].get("method_override") == "DELETE" for t in get_tests)
+    assert any(t["payload"].get("set_headers", {}).get("X-HTTP-Method-Override") == "DELETE"
+               for t in get_tests)
+    assert not any(t["payload"].get("method_override") for t in get_tests)
     post_tests = generate_security_tests(ENDPOINT, "POST")
     assert not any(t["payload"].get("method_override") for t in post_tests)
+    assert not any(t["payload"].get("check") == "method_override_header" for t in post_tests)
 
 
 def test_idempotency_test_only_for_write_methods():

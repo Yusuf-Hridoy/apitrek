@@ -30,6 +30,7 @@ from core.assertion_rules import (
     rule_checks_type,
     bare_path_reason,
     each_named_field,
+    header_like_body_field,
     header_value_matches,
     header_value_rule,
     is_numeric_string,
@@ -261,21 +262,48 @@ def _reply_side_title(title: str) -> bool:
     return not _BODY_SUBJECT_RE.search(title) or bool(_CAME_BACK_RE.search(title))
 
 
-# Round 10.2: a card about what the server sends back can't PASS on its
-# status alone, whatever words its title uses.
-STATUS_ONLY_REPLY_REASON = (
-    "This test is about what the server sends back, but only the status could be checked. "
-    "Check the reply yourself, or use a mock server for an unusual reply."
+# Round 11: a 2xx card that PASSED on its status alone is proof only when its
+# title and description don't talk about the reply's content ("Password
+# returned in response", "Sensitive data exposure"). Content is read from
+# data words, not from where they sit in the title. Request-side wording
+# ("Harmless extra query parameter") keeps the status verdict.
+STATUS_ONLY_CONTENT_REASON = (
+    "This test is about what the reply contains, but only the status was checked. "
+    "Check the reply yourself, or add a rule for it."
+)
+_REPLY_CONTENT_RE = re.compile(
+    r"\b(?:fields?|propert(?:y|ies)|keys?|attributes?|values?|data|schema|null|nan|missing|"
+    r"absent|extra|additional|unknown|undocumented|expos\w*|leak\w*|disclos\w*|reveal\w*|"
+    r"visible|sensitive|pii|password\w*|secrets?|tokens?|credentials?|stack\s*trace|"
+    r"error\s+(?:message|page|details)|body|payload|json|xml|html|encod\w*|truncat\w*|"
+    r"corrupt\w*|malformed|duplicate\w*|stale|cached\s+data|order(?:ing)?\s+of|"
+    r"array|object|type|format)\b",
+    re.IGNORECASE,
+)
+_ABOUT_THE_REQUEST_RE = re.compile(
+    r"\b(?:query\s*(?:param\w*|string)?|path\s*(?:param\w*|segment)?|parameters?|"
+    r"request\s+(?:header|body|param\w*)|in\s+the\s+request|sent|send|url|id\s+(?:as|value)|"
+    r"header\s+value|user-agent|accept\s+header|content-type\s+header)\b",
+    re.IGNORECASE,
 )
 
 
-def reply_subject_2xx_card(test_case: Dict[str, Any]) -> bool:
-    """True for a card whose title's subject is the reply ("Backend leaks a
-    stack trace in the body") and that expects only 2xx codes."""
-    if test_case.get("rule") or not _REPLY_SUBJECT_RE.search(str(test_case.get("title") or "")):
+def expected_status_codes(test_case: Dict[str, Any]) -> List[int]:
+    """The card's expected status codes as integers."""
+    codes = _normalize_expected_status(_get_expected_status(test_case)) or []
+    return [c for c in codes if isinstance(c, int)]
+
+
+def content_card_2xx(test_case: Dict[str, Any]) -> bool:
+    """True for a card that expects only 2xx codes and whose title or
+    description talks about the reply's content, not the request."""
+    if test_case.get("rule"):
         return False
     codes = _normalize_expected_status(_get_expected_status(test_case)) or []
-    return bool(codes) and all(isinstance(c, int) and 200 <= c < 300 for c in codes)
+    if not codes or not all(isinstance(c, int) and 200 <= c < 300 for c in codes):
+        return False
+    text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
+    return bool(_REPLY_CONTENT_RE.search(text)) and not _ABOUT_THE_REQUEST_RE.search(text)
 
 
 _MISSING_FIELD_TITLE_RE = re.compile(r"\bmissing\s+(?:mandatory|required)\s+field\b", re.IGNORECASE)
@@ -290,6 +318,10 @@ OWN_LOGIN_REASON = (
 )
 
 
+_EXTRA_FIELD_WORDS_RE = re.compile(r"\b(?:extra|unexpected|unknown|undocumented|additional)\b",
+                                   re.IGNORECASE)
+
+
 def _needs_misbehaving_server(test_case: Dict[str, Any], expected_codes: List[int]) -> bool:
     """True for a card about broken JSON, a mocked server or an upstream
     failure: Needs review before the reply is read."""
@@ -298,9 +330,16 @@ def _needs_misbehaving_server(test_case: Dict[str, Any], expected_codes: List[in
     text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
     if _MISBEHAVE_WORDS_RE.search(text):
         return True
+    title = str(test_case.get("title") or "")
+    if (test_case.get("expected") or {}).get("validation_rules"):
+        # Round 11: an extra field is a normal reply, not a broken one:
+        # "Response with unexpected extra field" with a rule line of its own
+        # runs, and the rule line decides (Chrome Issue 8). A broken reply
+        # ("HTML instead of JSON", "wrong type") still needs a mock server.
+        text = _EXTRA_FIELD_WORDS_RE.sub(" ", text)
+        title = _EXTRA_FIELD_WORDS_RE.sub(" ", title)
     if _REPLY_SHAPE_RE.search(text) and _ABOUT_REPLY_RE.search(text):
         return True
-    title = str(test_case.get("title") or "")
     if _reply_side_title(title):
         return True
     # "Missing required field" is about the reply only when the title says
@@ -333,7 +372,8 @@ def _scenario_reason(test_case: Dict[str, Any], expected_codes: List[int]) -> Op
         # "Retry after simulated 5xx": a retry of a forced server error needs
         # a mock server, not a load tool. Burst, concurrent and timeout
         # cards keep the load message.
-        retry_only = all(word.startswith("retr") for word in load_words)
+        # Round 11: "retries with backoff" is still a retry.
+        retry_only = all(word.startswith(("retr", "backoff")) for word in load_words)
         if retry_only and _MISBEHAVE_WORDS_RE.search(card_text):
             return MISBEHAVING_SERVER_REASON
         return LOAD_TEST_REASON
@@ -356,41 +396,96 @@ def prepared_url(method: str, url: str) -> str:
         return url
 
 
-_ESCAPE_RE = re.compile(r"%(?:[0-9A-Fa-f]{2}|.{0,2})")
+_PERCENT_ESCAPE_RE = re.compile(r"%([0-9A-Fa-f]{2})")
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
-def client_changed_url_reason(url: str, sent_url: str) -> Optional[str]:
+def _same_escapes(text: str) -> str:
+    """Percent-escapes written one way: upper-case hex, and an escaped
+    unreserved character ("%7E") written as itself."""
+    def one(match):
+        char = chr(int(match.group(1), 16))
+        return char if char in _UNRESERVED else "%" + match.group(1).upper()
+    return _PERCENT_ESCAPE_RE.sub(one, text)
+
+
+def _url_parts(url: str) -> Dict[str, Any]:
+    parts = urlsplit(str(url))
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port == _DEFAULT_PORTS.get(parts.scheme.lower()):
+        port = None
+    return {
+        "host": (parts.scheme.lower(), (parts.hostname or "").lower(), port),
+        "path": _same_escapes(parts.path) or "/",
+        "query": _same_escapes(parts.query),
+        "fragment": _same_escapes(parts.fragment),
+    }
+
+
+# A card about the URL's own characters ("Raw space in the query", "Unencoded
+# quotes"): an invalid character the client only encoded is a change that
+# matters. For other cards ("SQL injection" with spaces in the path) the
+# server decodes the same value it was meant to get.
+_URL_CHARACTER_WORDS_RE = re.compile(
+    r"\b(?:raw|un-?encoded|not\s+(?:url-|percent-)?encoded|un-?escaped|encod\w*|escap\w*|"
+    r"spaces?|whitespace|quotes?|quotation|unicode|non-?ascii|emoji|accent\w*|"
+    r"invalid\s+(?:url|uri|characters?)|illegal\s+characters?|malformed\s+(?:url|uri|query)|"
+    r"percent|special\s+characters?)\b",
+    re.IGNORECASE,
+)
+
+
+def client_changed_url_reason(url: str, sent_url: str, expects_success: bool = False,
+                              card_text: Optional[str] = None) -> Optional[str]:
     """Why a card can't be judged when the HTTP client changed its URL
-    before sending: it removed "../" or "./" path segments, or re-quoted a
-    broken "%" escape. The API never saw what the card meant to send."""
+    before sending (round 11: one rule). Both URLs are normalized first
+    (scheme and host case, default port, escapes of characters already
+    valid in a URL); any change left — an invalid character encoded, a
+    broken "%" re-quoted, "../" or "./" removed — means the API never saw
+    the URL the card is about.
+
+    A card that expects success (2xx) is about the value, not the URL's
+    spelling: an invalid character the client only encoded ("q=a b" sent as
+    "q=a%20b") is the value it meant, so it still runs. So does a card whose
+    text (``card_text``) isn't about the URL's characters."""
     if sent_url == url:
         return None
-    written_path = urlsplit(str(url)).path
-    sent_path = urlsplit(str(sent_url)).path
-    segments = written_path.split("/")
-    if (".." in segments or "." in segments) and written_path != sent_path:
-        dots = "../" if ".." in segments else "./"
-        return (
-            f"The HTTP client removed the `{dots}` from the path before sending "
-            f"(`{written_path}` → `{sent_path or '/'}`), so the API never saw the "
-            "path-traversal attempt."
-        )
-    if not _BROKEN_PERCENT_RE.search(str(url)):
+    written, sent = _url_parts(url), _url_parts(sent_url)
+    if written == sent:
         return None
-    # Name the first escape the client changed, and say when there are more.
-    changed = [m.group(0) for m in _ESCAPE_RE.finditer(str(url))
-               if "%25" + m.group(0)[1:] in str(sent_url)]
-    if not changed:
+    raw_written, raw_sent = urlsplit(str(url)), urlsplit(str(sent_url))
+    for part in ("path", "query", "fragment", "host"):
+        if written[part] != sent[part]:
+            break
+    if part == "host":
+        before, after = raw_written.netloc, raw_sent.netloc
+    else:
+        before, after = getattr(raw_written, part), getattr(raw_sent, part)
+    only_encoded = not _BROKEN_PERCENT_RE.search(before) and unquote(before) == unquote(after)
+    if only_encoded and (expects_success or (
+            card_text is not None and not _URL_CHARACTER_WORDS_RE.search(card_text))):
         return None
-    more = ", and others" if len(changed) > 1 else ""
     return (
-        f"The HTTP client fixed the broken encoding ({changed[0]} → %25{changed[0][1:]}{more}) "
-        "before sending, so the API never saw the malformed URL."
+        f"The HTTP client changed the URL before sending (`{before}` → `{after or '/'}`), "
+        "so the API never saw the URL this test is about."
     )
 
 
 # The old name, kept for callers.
 encoding_fixed_reason = client_changed_url_reason
+
+
+def _card_text(test_case: Dict[str, Any]) -> str:
+    return f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
+
+
+def _expects_success(codes: Optional[List[Any]]) -> bool:
+    codes = [c for c in (codes or []) if isinstance(c, int)]
+    return bool(codes) and all(200 <= c < 300 for c in codes)
 
 
 def card_skip_reason(
@@ -412,7 +507,8 @@ def card_skip_reason(
         test_case, endpoint, method, None, None)
     if dropped_credential_headers(test_case, req_headers):
         return OWN_LOGIN_REASON
-    fixed = client_changed_url_reason(url, prepared_url(req_method, url))
+    fixed = client_changed_url_reason(url, prepared_url(req_method, url), _expects_success(codes),
+                                      _card_text(test_case))
     if fixed:
         return fixed
     return _unmet_condition_reason(test_case, codes, url, req_headers, req_body, sample_etag)
@@ -465,7 +561,28 @@ _LARGE_BODY_BYTES = 100 * 1024
 _LONG_PIECE_CHARS = 100
 
 
-def _longest_piece(url: str, headers: Dict[str, Any], body: Any) -> int:
+# Round 11: a numeric-limit card ("Age exceeds 32-bit integer limit") is
+# about a number, not a long input: it is sent when one integer it sends is
+# over that limit.
+_NUMERIC_LIMIT_RE = re.compile(
+    r"\b(?:(?P<bits>32|64)[ -]?bit|int(?P<int_bits>32|64)|integer\s+(?:limit|max\w*|range)|"
+    r"max(?:imum)?\s+integer|overflow\w*)\b|2\s*\^\s*(?P<power>31|63)",
+    re.IGNORECASE,
+)
+_INTEGER_PIECE_RE = re.compile(r"^\s*[-+]?\d+\s*$")
+
+
+def _numeric_limit(text: str) -> Optional[int]:
+    """The integer limit a card talks about (2^31 - 1 or 2^63 - 1), or None."""
+    limit = None
+    for match in _NUMERIC_LIMIT_RE.finditer(text):
+        bits = match.group("bits") or match.group("int_bits") or match.group("power")
+        size = 2 ** 63 - 1 if bits in ("64", "63") else 2 ** 31 - 1
+        limit = size if limit is None else min(limit, size)
+    return limit
+
+
+def _sent_pieces(url: str, headers: Dict[str, Any], body: Any) -> List[str]:
     parts = urlsplit(str(url))
     pieces = [unquote(p) for p in parts.path.split("/")]
     pieces += [v for _k, v in parse_qsl(parts.query, keep_blank_values=True)]
@@ -481,7 +598,16 @@ def _longest_piece(url: str, headers: Dict[str, Any], body: Any) -> int:
         elif value is not None:
             yield str(value)
     pieces += list(strings(body))
-    return max((len(p) for p in pieces), default=0)
+    return pieces
+
+
+def _longest_piece(url: str, headers: Dict[str, Any], body: Any) -> int:
+    return max((len(p) for p in _sent_pieces(url, headers, body)), default=0)
+
+
+def _sends_number_over(limit: int, url: str, headers: Dict[str, Any], body: Any) -> bool:
+    return any(_INTEGER_PIECE_RE.match(p) and abs(int(p)) > limit
+               for p in _sent_pieces(url, headers, body))
 
 
 def _unmet_condition_reason(
@@ -516,6 +642,9 @@ def _unmet_condition_reason(
             body_size = len(str(req_body).encode("utf-8"))
         long_piece = not {413, 414} & set(expected_codes) and \
             _longest_piece(url, req_headers, req_body) >= _LONG_PIECE_CHARS
+        limit = _numeric_limit(f"{title} {test_case.get('description') or ''}")
+        if limit is not None and _sends_number_over(limit, url, req_headers, req_body):
+            return None
         if len(str(url)) < _LONG_URL_CHARS and body_size < _LARGE_BODY_BYTES and not long_piece:
             return SHORT_LONG_INPUT_REASON
     return None
@@ -911,7 +1040,8 @@ def _check_whole_part(
         # "POST must return 201" on a GET run; "Must return 304 for
         # matching ETag" on the normal run.
         codes = negated_status_codes(rule) or (status_code_rule(rule) or {}).get("codes") or []
-        scope = status_scope_reason(rule, names, codes, assertion_card, request_method)
+        scope = status_scope_reason(rule, names, codes, assertion_card, request_method,
+                                    request_url)
         if scope is not None:
             return False, scope, False
     leftover = leftover_text(rule, names, checked)
@@ -1350,7 +1480,9 @@ def _check_rule_part(
     # A list reply (or a list the path crosses before its last part): a field
     # rule runs on every item, the same way the "each item" rules do — never
     # on item 0 alone.
-    list_reply = (not wants_absent and not header_path and "header" not in lowered
+    # "Field 'headers' is present": a body field, not the HTTP headers.
+    about_headers = "header" in lowered and not header_like_body_field(rule, target, response_data)
+    list_reply = (not wants_absent and not header_path and not about_headers
                   and list_route(response_data, target, unwrapped))
     if (rule_applies_to_each_item(rule) or list_reply) and not wants_absent:
         names.append(EACH_CHECKED)
@@ -1368,7 +1500,7 @@ def _check_rule_part(
         return _check_field(False, None, redact=True)
 
     # Header-targeted rules: check the response headers, not the body.
-    if "header" in lowered:
+    if about_headers:
         result = _check_header(target)
         if result is not None:
             return result
@@ -2022,7 +2154,9 @@ def execute_test_case(
             ),
         })
         if unjudged_reason is None:
-            unjudged_reason = client_changed_url_reason(url, sent_url)
+            unjudged_reason = client_changed_url_reason(url, sent_url,
+                                                        _expects_success(expected_codes),
+                                                        _card_text(test_case))
         if unjudged_reason is None and (dropped_credential_headers(test_case, req_headers)
                                         or own_credential_variation(test_case)):
             # The test is about its own token; judging the request without
@@ -2101,14 +2235,15 @@ def execute_test_case(
             })
 
         if unjudged_reason is None and status_entry is not None and status_entry["passed"] \
-                and reply_subject_2xx_card(test_case):
+                and content_card_2xx(test_case):
             # Only the status was judged: a status-only PASS says nothing
-            # about the reply this card is about. A failed status stays failed.
+            # about the reply content this card is about. A failed status
+            # stays failed.
             others = [a for a in assertion_results
                       if a.get("kind") != "info" and a is not status_entry]
             if all(a.get("verifiable") is False for a in others):
                 status_entry["verifiable"] = False
-                status_entry["detail"] = f"{status_entry['detail']} · {STATUS_ONLY_REPLY_REASON}"
+                status_entry["detail"] = f"{status_entry['detail']} · {STATUS_ONLY_CONTENT_REASON}"
 
         # Cases from the assertions list carry their own free-text rule
         if test_case.get("rule"):

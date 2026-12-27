@@ -102,8 +102,9 @@ def test_export_loops_over_every_item():
     ("https://jsonplaceholder.typicode.com/users/./1", "/users/./1", "/users/1", "./"),
 ])
 def test_dot_segments_removed_by_the_client(url, written, sent, dots):
-    reason = (f"The HTTP client removed the `{dots}` from the path before sending "
-              f"(`{written}` → `{sent}`), so the API never saw the path-traversal attempt.")
+    # Round 11: one message for any URL the client changed.
+    reason = (f"The HTTP client changed the URL before sending (`{written}` → `{sent}`), "
+              "so the API never saw the URL this test is about.")
     assert client_changed_url_reason(url, prepared_url("GET", url)) == reason
     case = {"id": "TC-NEG-30", "category": "negative", "title": "Path traversal",
             "request": {"method": "GET", "endpoint": url}, "expected": {"status_code": 400}}
@@ -130,12 +131,14 @@ def test_encoded_traversal_runs_normally():
 
 
 def test_several_broken_escapes_name_the_first_and_others():
+    # Round 11: one message for any URL the client changed; it shows the
+    # part of the URL as written and as sent.
     url = "https://httpbin.org/get?name=%E0%A4%A"
     assert client_changed_url_reason(url, prepared_url("GET", url)) == (
-        "The HTTP client fixed the broken encoding (%E0 → %25E0, and others) before sending, "
-        "so the API never saw the malformed URL.")
+        "The HTTP client changed the URL before sending (`name=%E0%A4%A` → "
+        "`name=%25E0%25A4%25A`), so the API never saw the URL this test is about.")
     one = "https://httpbin.org/get?age=%ZZ"
-    assert "(%ZZ → %25ZZ) before" in client_changed_url_reason(one, prepared_url("GET", one))
+    assert "(`age=%ZZ` → `age=%25ZZ`)" in client_changed_url_reason(one, prepared_url("GET", one))
 
 
 # --- 3 ---------------------------------------------------------------------------------

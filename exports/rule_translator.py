@@ -89,8 +89,9 @@ from core.assertion_rules import (
     typed_value_word,
     unquoted_named_target,
     unwrap_field_path,
+    header_like_body_field,
 )
-from core.test_executor import STATUS_ONLY_REPLY_REASON, reply_subject_2xx_card
+from core.test_executor import STATUS_ONLY_CONTENT_REASON, content_card_2xx
 
 NOT_VERIFIABLE_REASON = "Rule not mechanically verifiable — manual review recommended"
 _TYPE_ORDER = ("string", "number", "integer", "boolean", "array", "object")
@@ -110,19 +111,19 @@ def _leftover_reason(leftover: str) -> str:
     return f'Not checked: "{leftover}". So this rule needs a manual look.'
 
 
-def status_only_reply_reason(case: Dict[str, Any], request_url: Optional[str] = None,
-                             request_method: Optional[str] = None) -> Optional[str]:
-    """As in the app: a card about what the server sends back, expecting
-    2xx, whose rules are all skips (or that has none) can't pass on its
-    status alone, so the export skips it with the same reason."""
-    if not reply_subject_2xx_card(case):
+def status_only_content_reason(case: Dict[str, Any], request_url: Optional[str] = None,
+                               request_method: Optional[str] = None) -> Optional[str]:
+    """As in the app: a card about the reply's content, expecting 2xx,
+    whose rules are all skips (or that has none) can't pass on its status
+    alone, so the export skips it with the same reason."""
+    if not content_card_2xx(case):
         return None
     expected = case.get("expected") or {}
     for rule in expected.get("validation_rules") or []:
         if "skip" not in plan_rule(rule, assertion_card=False, request_url=request_url,
                                    request_method=request_method):
             return None
-    return STATUS_ONLY_REPLY_REASON
+    return STATUS_ONLY_CONTENT_REASON
 
 
 # --- planning -------------------------------------------------------------------
@@ -236,7 +237,8 @@ def _plan_part(rule: str, assertion_card: bool, conditional: bool,
         return _skip(late)
     checked = "status" if part["kind"] == "status" else "field"
     if checked == "status":
-        scope = status_scope_reason(rule, names, part["codes"], assertion_card, request_method)
+        scope = status_scope_reason(rule, names, part["codes"], assertion_card, request_method,
+                                    request_url)
         if scope is not None:
             return _skip(scope)
     leftover = leftover_text(rule, names, checked)
@@ -420,7 +422,7 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
                 "list_name": each_list_name(rule)}
     if len(segments) > 1 and segments[0].lower() == "headers":
         return {"kind": "header_path", "spec": spec, "header": ".".join(segments[1:])}
-    if "header" in lowered:
+    if "header" in lowered and not header_like_body_field(rule, target):
         return {"kind": "header", "name": target, "spec": spec}
     if wants_absent and len(segments) == 1 and "[" not in unwrapped:
         return {"kind": "absent_deep", "key": unwrapped, "target": target}

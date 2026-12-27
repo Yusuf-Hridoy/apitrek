@@ -19,7 +19,7 @@ from core.test_executor import (
     expects_only_5xx,
     export_request_headers,
 )
-from exports.rule_translator import PY_HELPERS, plan_rule, pytest_lines, status_only_reply_reason
+from exports.rule_translator import PY_HELPERS, plan_rule, pytest_lines, status_only_content_reason
 
 
 def _py_str_literal(value: str) -> str:
@@ -156,13 +156,6 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
                                       endpoint, method, sample_etag)
             if reason:
                 skip = {"reason": reason}
-        if not skip:
-            # A reply-subject card with nothing but its status to check.
-            req = case.get("request", {}) or {}
-            reason = status_only_reply_reason(case, req.get("endpoint") or endpoint,
-                                              req.get("method") or method)
-            if reason:
-                skip = {"reason": reason}
         if not skip and case_has_nothing_to_check(case):
             # Needs review in Apitrek too: no expected status, no rules.
             skip = {"reason": NOTHING_TO_CHECK_REASON}
@@ -226,6 +219,12 @@ def _generate_case_tests(cases: List[Dict[str, Any]], prefix: str, sample: Any, 
             test_lines.append("    assert response is not None")
         else:
             test_lines.extend(assertion_lines)
+        content_reason = status_only_content_reason(case, ep or endpoint, case_method or method)
+        if content_reason:
+            # As in the app: a card about the reply's content with nothing
+            # but its status to check. A wrong status still fails (above);
+            # a right one only proves the status, so it's a skip.
+            test_lines.append(f"    pytest.skip({_py_str_literal(content_reason)})")
 
         tests.append("\n".join(test_lines))
 

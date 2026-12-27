@@ -1,8 +1,12 @@
 """
 Round 10.2: a card about what the server sends back can't PASS on its status
-alone. A reply-subject title ("Backend leaks a stack trace in the body"),
-a 2xx expected status and no other rule line that was judged → Needs review.
-A status that FAILED stays FAILED; a judged rule line keeps the verdict.
+alone. A status that FAILED stays FAILED; a judged rule line keeps the
+verdict.
+
+Round 11 replaced the title-shape check with a content check (see
+test_round11_verdicts.py): these titles talk about the reply's content, so
+they still get Needs review, now with the content message. "Server returns
+200 with user details" doesn't talk about content, so it PASSES.
 """
 import json
 import sys
@@ -20,8 +24,8 @@ from exports.postman_generator import generate_postman_collection
 from exports.python_test_generator import generate_pytest_script
 
 USER = {"id": 1, "name": "a"}
-STATUS_ONLY = ("This test is about what the server sends back, but only the status could be "
-               "checked. Check the reply yourself, or use a mock server for an unusual reply.")
+STATUS_ONLY = ("This test is about what the reply contains, but only the status was checked. "
+               "Check the reply yourself, or add a rule for it.")
 
 
 def run_card(title, expects=200, status=200, rules=None):
@@ -47,7 +51,6 @@ def details(result):
     "Service hands back an array where an object is expected",
     "Upstream yields a body with mixed encodings",
     "Payload includes keys in snake_case and camelCase at once",
-    "Server returns 200 with user details",
 ])
 def test_status_only_reply_card_is_needs_review(title):
     result = run_card(title)
@@ -69,8 +72,14 @@ def test_a_failed_rule_line_still_fails():
     assert run_card("Server returns 200 with user details", rules=["'id' equals 2"])["outcome"] == "failed"
 
 
+def test_server_returns_200_with_user_details_passes():
+    # Round 11: no content word, so the status is proof.
+    assert run_card("Server returns 200 with user details")["outcome"] == "passed"
+
+
 def test_other_lines_all_needs_review_is_still_needs_review():
-    result = run_card("Server returns 200 with user details", rules=["'email' must be a valid string"])
+    result = run_card("Backend leaks a stack trace in the body",
+                      rules=["'email' must be a valid string"])
     assert result["outcome"] == "needs_review"
     assert STATUS_ONLY in details(result)
 
@@ -99,10 +108,11 @@ def _export(cases):
 def test_exports_skip_a_status_only_reply_card():
     script, collection = _export([
         {"id": "TC-1", "title": "Backend leaks a stack trace in the body", "expected": {"status_code": 200}},
-        {"id": "TC-2", "title": "Server returns 200 with user details",
+        {"id": "TC-2", "title": "Payload includes keys in snake_case and camelCase at once",
          "expected": {"status_code": 200,
                       "validation_rules": ["'id' must be present when the user is an admin"]}}])
-    assert script.count(f"@pytest.mark.skip(reason={STATUS_ONLY!r})") == 2
+    # Round 11: the status is checked first, then a skip with the reason.
+    assert script.count(f"pytest.skip({STATUS_ONLY!r})") == 2
     assert collection.count(json.dumps(STATUS_ONLY)[1:-1]) == 2
 
 
@@ -112,5 +122,5 @@ def test_exports_run_the_other_cards():
          "expected": {"status_code": 200, "validation_rules": ["'id' equals 1"]}},
         {"id": "TC-2", "title": "Server returns 404 for unknown user", "expected": {"status_code": 404}},
         {"id": "TC-3", "title": "Retrieve existing user with ID 1", "expected": {"status_code": 200}}])
-    assert "pytest.mark.skip" not in script
+    assert "pytest.mark.skip" not in script and "pytest.skip(" not in script.split("def test_")[-1]
     assert STATUS_ONLY not in collection

@@ -492,13 +492,15 @@ def test_cards_that_need_a_faked_reply():
         tally.counts[OUTCOME[result["outcome"]]] += 1
         if result["outcome"] != "passed":
             tally.wrong["P1"].append(f"{title} (should run: {result['outcome']})")
-    # Round 10.2: a reply-subject card can't PASS on its status alone.
-    for title in STATUS_ONLY_REPLY:
+    # Round 11: a 2xx card that PASSED on its status alone is proof only when
+    # it doesn't talk about the reply's content. Run through the runner: the
+    # verdict is decided after the reply.
+    for title in CONTENT_CARDS:
         tally.rules += 1
         result = _run_reply_card(title, 200)
         tally.counts[OUTCOME[result["outcome"]]] += 1
         details = " ".join(a.get("detail", "") for a in result["assertion_results"])
-        if result["outcome"] != "needs_review" or STATUS_ONLY_REPLY_REASON not in details:
+        if result["outcome"] != "needs_review" or STATUS_ONLY_CONTENT_REASON not in details:
             tally.wrong["P2"].append(f"{title} (status only: {result['outcome']})")
         for rule, outcome in (("'id' equals 1", "passed"), ("'id' equals 2", "failed"),
                               ("'email' must be a valid string", "needs_review")):
@@ -513,8 +515,17 @@ def test_cards_that_need_a_faked_reply():
         tally.counts[OUTCOME[result["outcome"]]] += 1
         if result["outcome"] != "failed":
             tally.wrong["P2"].append(f"{title} (status 500: {result['outcome']})")
+    for title in PLAIN_CARDS:
+        for status, outcome in ((200, "passed"), (500, "failed")):
+            tally.rules += 1
+            result = _run_reply_card(title, status)
+            tally.counts[OUTCOME[result["outcome"]]] += 1
+            if result["outcome"] != outcome:
+                tally.wrong["P1" if outcome == "passed" else "P2"].append(
+                    f"{title} (got {status}: {result['outcome']}, should be {outcome})")
     for title, expects in (("Server returns 404 for unknown user", 404),
-                           ("Retrieve existing user with ID 1", 200), ("Request page 2", 200)):
+                           ("Negative numeric ID", 404), ("Password returned in response", 401)):
+        # Not 2xx: the status keeps its verdict.
         tally.rules += 1
         result = _run_reply_card(title, expects, expects=expects)
         tally.counts[OUTCOME[result["outcome"]]] += 1
@@ -523,21 +534,57 @@ def test_cards_that_need_a_faked_reply():
     tally.finish()
 
 
-STATUS_ONLY_REPLY_REASON = (
-    "This test is about what the server sends back, but only the status could be checked. "
-    "Check the reply yourself, or use a mock server for an unusual reply.")
-STATUS_ONLY_REPLY = [
+STATUS_ONLY_CONTENT_REASON = (
+    "This test is about what the reply contains, but only the status was checked. "
+    "Check the reply yourself, or add a rule for it.")
+CONTENT_CARDS = [
+    # Chrome round 11.
+    "Password returned in response", "PII exposed in response", "Sensitive data exposure",
+    "Credentials visible in reply", "Secret token present in response body",
+    "Verbose error message reveals database details",
+    "Information disclosure via response headers",
+    "Missing required top-level field in response", "Forward-compatible extra field handling",
+    "Schema drift: new field added to response", "Null value returned for required field",
+    "Unknown property appears in payload",
+    # Round 10.2.
     "Backend leaks a stack trace in the body",
     "Service hands back an array where an object is expected",
     "Upstream yields a body with mixed encodings",
     "Payload includes keys in snake_case and camelCase at once",
-    "Response includes all expected fields", "Server returns 200 with user details",
-    # Round 10.2: ten more.
+    "Payload holds the user's settings", "JSON lists every enabled feature",
+    # Twenty more.
+    "Stack trace leaked on success", "Internal IDs exposed to the client",
+    "Email address visible to other users", "API key disclosed in reply",
+    "Auth token echoed in the response body", "Debug data included in production reply",
+    "Hidden admin flag revealed", "Name may be null for new users",
+    "Duplicate items returned in the list", "Stale cached data returned after an update",
+    "Ordering of results is by date", "Dates use ISO 8601 format",
+    "Id field has the integer type", "Nested object for the address",
+    "Array of tags is returned", "Absent optional field is left out",
+    "Secrets never appear in the reply", "Undocumented attribute appears for admins",
+    "Additional metadata block is returned", "Values are trimmed of whitespace",
+]
+PLAIN_CARDS = [
+    # Chrome round 11.
+    "Server returns 200 for a valid user", "Server returns 200 OK", "API returns 200 for valid ID",
+    "Backend returns 200 for a valid user", "Server returns user for valid ID",
+    "Retrieve existing user with ID 1", "Request for a non-existent resource",
+    "Harmless extra query parameter", "Unexpected extra query parameter for forward compatibility",
+    # Round 10.2.
     "Server answers with a list of users", "API delivers the user profile",
     "Backend sends the account summary", "Gateway forwards the user record",
     "Upstream provides the order history", "Service hands back the cart contents",
-    "Reply carries the session details", "Payload holds the user's settings",
-    "JSON lists every enabled feature", "Response shows the user's latest posts",
+    "Reply carries the session details", "Response shows the user's latest posts",
+    "Server returns 200 with user details", "Request page 2",
+    # Twenty more.
+    "Get user by id", "List users page 1", "Fetch the first page of comments",
+    "Valid id returns the user", "Server returns 200 for an existing record",
+    "API responds 200 to a well-formed request", "Lookup by email query parameter",
+    "Filter comments by postId parameter", "Request with an Accept header for JSON",
+    "Numeric id in the path segment", "Search with a query string", "Custom User-Agent sent",
+    "Health check endpoint is up", "Trailing slash in the URL", "Second page of results",
+    "Default limit applied", "Case-insensitive search", "Unicode name in the query",
+    "Existing user lookup", "Send id as a string instead of number",
 ]
 
 
@@ -816,3 +863,175 @@ def test_corpus_numbers_in_passed_rules_matter():
             if len(still) == len(mutated):
                 ignored.append(f"{entry['rule']} [{word}]")
     assert not ignored, ignored
+
+
+# --- 12. the Security scan never writes without a confirm (round 11) ------------------------------
+
+def test_security_scan_never_writes_unasked():
+    from core import security_scanner
+    from core.security_scanner import execute_security_test, generate_security_tests
+    tally = Tally("security scan methods")
+    for chosen, endpoint in itertools.product(
+            ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"),
+            ("https://httpbin.org/uuid", "https://x.io/users/1", "https://x.io/items?id=1")):
+        body = {"name": "a"} if chosen in ("POST", "PUT", "PATCH") else None
+        sent = []
+
+        def fake(method, url, **kwargs):
+            sent.append(method)
+            reply = MagicMock()
+            reply.status_code = 200
+            reply.headers = {}
+            reply.text = "{}"
+            return reply
+        with patch.object(security_scanner, "safe_request", side_effect=fake):
+            for test in generate_security_tests(endpoint, chosen, body=body):
+                before = len(sent)
+                execute_security_test(test, endpoint, chosen, body=body)
+                tally.rules += 1
+                wrong = [m for m in sent[before:] if m in ("POST", "PUT", "PATCH", "DELETE")
+                         and m != chosen]
+                if wrong:
+                    tally.wrong["P2"].append(f"{chosen} {endpoint} {test['id']} sent {wrong}")
+                    tally.counts["FAIL"] += 1
+                else:
+                    tally.counts["PASS"] += 1
+    tally.finish()
+
+
+# --- 13. body fields with header-like names (round 11) --------------------------------------------
+
+HEADER_LIKE_NAMES = ["headers", "status", "body", "data", "error"]
+HEADER_LIKE_FORMS = [
+    "Field '{n}' is present", "body has field '{n}'", "Response must contain a '{n}' object",
+    "'{n}' must be an object", "JSON body contains '{n}' key", "'{n}' field must not be empty",
+    "The '{n}' property must exist", "Response body includes the '{n}' key",
+]
+
+
+def test_header_like_body_fields():
+    tally = Tally("header-like body fields")
+    headers = {"Content-Type": "application/json", "Status": "200 OK"}
+    for name, form in itertools.product(HEADER_LIKE_NAMES, HEADER_LIKE_FORMS):
+        rule = form.format(n=name)
+        present = {"url": "https://httpbin.org/get", name: {"Host": "httpbin.org"}}
+        absent = {"url": "https://httpbin.org/get"}
+        tally.rules += 1
+        tally.good(rule, verdict(rule, present, 200, dict(headers)))
+        tally.bad(rule, verdict(rule, absent, 200, dict(headers)), "field missing")
+        if verdict(rule, present, 200, dict(headers)) != "PASS":
+            tally.wrong["P1"].append(f"{rule} (not judged as a body field)")
+    for name in HEADER_LIKE_NAMES:
+        rule = f"Must not contain a '{name}' field"
+        tally.rules += 1
+        got = verdict(rule, {"url": "x", name: {}}, 200, dict(headers))
+        tally.bad(rule, got, "field present")
+        tally.good(rule, verdict(rule, {"url": "x"}, 200, dict(headers)))
+    tally.finish()
+
+
+# --- 14. URLs the client changed (round 11) --------------------------------------------------------
+
+CHANGED_URLS = [
+    "https://httpbin.org/get?name=alice age=30", 'https://httpbin.org/get?name="alice"',
+    "https://httpbin.org/get?name=zoë", "https://httpbin.org/get?age=%ZZ",
+    "https://httpbin.org/get?name=%E0%A4%A", "https://httpbin.org/users/../1",
+    "https://httpbin.org/users/./1", "https://httpbin.org/users/1/../../etc/passwd",
+    "https://httpbin.org/get?q=<script>", "https://httpbin.org/get?q={x}",
+    "https://httpbin.org/a b/1", "https://httpbin.org/get?q=a|b",
+]
+UNCHANGED_URLS = [
+    "https://httpbin.org/get?name=caf%C3%A9", "https://httpbin.org/get?name=alice&age=30",
+    "https://jsonplaceholder.typicode.com/users/..%2F..%2Fetc%2Fpasswd",
+    "https://httpbin.org/anything/" + "1" * 120, "HTTPS://HTTPBIN.ORG/get?a=1",
+    "https://httpbin.org:443/get", "https://httpbin.org/get?x=%7E", "https://httpbin.org/users/",
+    "https://httpbin.org/get?redirect=https%3A%2F%2Fx.io%2Fa", "https://httpbin.org/get?a=1&a=2",
+    "https://httpbin.org/get?q=a%20b", "https://httpbin.org/get?q=%c3%a9",
+]
+
+
+def test_urls_the_client_changed():
+    tally = Tally("URLs the client changed")
+    for url, changed in [(u, True) for u in CHANGED_URLS] + [(u, False) for u in UNCHANGED_URLS]:
+        case = {"id": "TC-NEG-1", "category": "negative", "title": "Raw characters in the URL",
+                "request": {"method": "GET", "endpoint": url}, "expected": {"status_code": 400}}
+        reply = MagicMock()
+        reply.status_code = 200 if changed else 400
+        reply.headers = {}
+        reply.text = "{}"
+        reply.json.return_value = {}
+        with patch.object(test_executor, "safe_request", return_value=reply):
+            result = execute_test_case(case, "https://httpbin.org/get", "GET")
+        tally.rules += 1
+        got = OUTCOME[result["outcome"]]
+        tally.counts[got] += 1
+        if changed and got != "NV":
+            tally.wrong["P1" if got == "FAIL" else "P2"].append(f"{url} (changed, got {got})")
+        if not changed and got != "PASS":
+            tally.wrong["P1"].append(f"{url} (unchanged, got {got})")
+    # An injection card's payload still reaches the server when the client
+    # only encodes it (the server decodes the same value): it runs.
+    for title, url in INJECTION_URLS:
+        case = {"id": "TC-NEG-2", "category": "negative", "title": title,
+                "request": {"method": "GET", "endpoint": url}, "expected": {"status_code": 400}}
+        reply = MagicMock()
+        reply.status_code = 400
+        reply.headers = {}
+        reply.text = "{}"
+        reply.json.return_value = {}
+        with patch.object(test_executor, "safe_request", return_value=reply):
+            got = OUTCOME[execute_test_case(case, "https://httpbin.org/get", "GET")["outcome"]]
+        tally.rules += 1
+        tally.counts[got] += 1
+        if got != "PASS":
+            tally.wrong["P1"].append(f"{title} {url} (got {got})")
+    tally.finish()
+
+
+INJECTION_URLS = [
+    ("SQL injection", "https://httpbin.org/users/1' OR '1'='1"),
+    ("SQL injection in the query", "https://httpbin.org/get?id=1 OR 1=1"),
+    ("XSS payload in a query value", "https://httpbin.org/get?q=<script>alert(1)</script>"),
+    ("Command injection attempt", "https://httpbin.org/get?host=x; ls -la"),
+    ("NoSQL operator in the query", 'https://httpbin.org/get?filter={"$gt": ""}'),
+]
+
+
+# --- 15. built-in test set URLs (round 11) ---------------------------------------------------------
+
+BUILT_IN_ENDPOINTS = [
+    "https://httpbin.org/get", "https://httpbin.org/get?name=alice",
+    "https://httpbin.org/get?name=alice&age=30", "https://httpbin.org/users/",
+    "https://httpbin.org/users/?page=2", "https://x.io/api/v1/items?sort=name&limit=10",
+    "https://x.io", "https://x.io/",
+]
+
+
+def test_built_in_urls():
+    from urllib.parse import parse_qsl, urlsplit
+    from core.deterministic_generator import generate_deterministic_cases
+    tally = Tally("built-in URLs")
+    for endpoint, method in itertools.product(BUILT_IN_ENDPOINTS, ("GET", "POST")):
+        base = urlsplit(endpoint)
+        base_query = parse_qsl(base.query, keep_blank_values=True)
+        cases = generate_deterministic_cases(endpoint, method)
+        for case in cases["positive_test_cases"] + cases["negative_test_cases"] + cases["edge_cases"]:
+            url = (case.get("request") or {}).get("endpoint") or endpoint
+            parts = urlsplit(url)
+            tally.rules += 1
+            problems = []
+            if (parts.scheme, parts.netloc) != (base.scheme, base.netloc):
+                problems.append("host")
+            if "?" in parts.query or "?" in parts.path:
+                problems.append("second '?'")
+            query = parse_qsl(parts.query, keep_blank_values=True)
+            if query[:len(base_query)] != base_query:
+                problems.append("endpoint query lost")
+            if not parts.path.startswith(base.path.rstrip("/")):
+                problems.append("path")
+            if problems:
+                tally.wrong["P1"].append(f"{endpoint} {case['title']}: {url[:80]} ({', '.join(problems)})")
+                tally.counts["FAIL"] += 1
+            else:
+                tally.counts["PASS"] += 1
+    tally.finish()
