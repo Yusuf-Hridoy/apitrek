@@ -38,7 +38,34 @@
         return (results || []).reduce((sum, r) => sum + ((r && r.duration_ms) || 0), 0);
     }
 
-    const api = { prettyBody, resultsToSave, totalDuration };
+    // Round 11.1: a PASS with nothing judged but the status code says so.
+    // The server sets ``status_only`` and ends the status line with this
+    // note; History stores the line, so a reloaded result is read from it.
+    const STATUS_ONLY_NOTE = 'Only the status code was checked. Nothing in the reply body was checked.';
+
+    function isStatusOnly(result) {
+        if (!result) return false;
+        const outcome = result.outcome || (result.passed ? 'passed' : 'failed');
+        if (outcome !== 'passed') return false;
+        if (typeof result.status_only === 'boolean') return result.status_only;
+        return (result.assertion_results || []).some((a) => a && a.kind !== 'info'
+            && a.verifiable !== false && String(a.detail || '').endsWith(STATUS_ONLY_NOTE));
+    }
+
+    // "PASSED" → "PASSED · status only" (and "Passed" for the verdict line).
+    function badgeText(result, label) {
+        return isStatusOnly(result) ? `${label} · status only` : label;
+    }
+
+    // Summary bar: status-only passes still count as Passed, with a note.
+    function passedSummary(passed, statusOnly) {
+        return statusOnly ? `${passed} Passed (${statusOnly} of them status only)` : `${passed} Passed`;
+    }
+
+    const api = {
+        prettyBody, resultsToSave, totalDuration, STATUS_ONLY_NOTE, isStatusOnly, badgeText,
+        passedSummary,
+    };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.ApitrekFormat = api;
 })(typeof window !== 'undefined' ? window : globalThis);

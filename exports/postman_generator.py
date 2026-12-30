@@ -20,7 +20,8 @@ from core.test_executor import (
     expected_status_codes,
     export_request_headers,
 )
-from exports.rule_translator import plan_rule, postman_lines, status_only_content_reason
+from exports.rule_translator import (STATUS_ONLY_SUFFIX, plan_rule, postman_lines, status_only_case,
+                                     status_only_content_reason, status_only_plan)
 
 
 def _parse_url(url: str) -> Dict[str, Any]:
@@ -89,24 +90,28 @@ def _allowed_statuses(status_code: Any) -> Optional[List[int]]:
 
 
 def _build_test_script(expected: Dict[str, Any], request_url: str, stability: Any = None,
-                       request_method: Optional[str] = None) -> List[str]:
-    """Generate Postman test-script lines from expected assertions."""
+                       request_method: Optional[str] = None, status_only: bool = False) -> List[str]:
+    """Generate Postman test-script lines from expected assertions.
+
+    ``status_only``: nothing but the status code is checked, so each test
+    name says so, as the app does."""
     lines: List[str] = []
+    label = STATUS_ONLY_SUFFIX if status_only else ""
     status_code = expected.get("status_code")
     if status_code is not None:
         allowed = _allowed_statuses(status_code)
         if allowed and len(allowed) == 1:
-            lines.append(f'pm.test("Status code is {allowed[0]}", function () {{')
+            lines.append(f'pm.test("Status code is {allowed[0]}{label}", function () {{')
             lines.append(f"    pm.response.to.have.status({allowed[0]});")
             lines.append("});")
             lines.append("")
         elif allowed:
-            lines.append(f'pm.test("Status code is one of {allowed}", function () {{')
+            lines.append(f'pm.test("Status code is one of {allowed}{label}", function () {{')
             lines.append(f"    pm.expect(pm.response.code).to.be.oneOf({json.dumps(allowed)});")
             lines.append("});")
             lines.append("")
         else:
-            lines.append('pm.test("Status code is not a server error", function () {')
+            lines.append(f'pm.test("Status code is not a server error{label}", function () {{')
             lines.append("    pm.expect(pm.response.code).to.be.below(500);")
             lines.append("});")
             lines.append("")
@@ -120,7 +125,7 @@ def _build_test_script(expected: Dict[str, Any], request_url: str, stability: An
         if "skip" in plan:
             lines.append(f'pm.test.skip({json.dumps(f"[NOT CHECKED] {rule} — {plan['skip']}")}, function () {{}});')
         else:
-            lines.extend(postman_lines(plan, rule, evaluator=evaluator))
+            lines.extend(postman_lines(plan, f"{rule}{label}", evaluator=evaluator))
             evaluator = False
         lines.append("")
 
@@ -166,7 +171,8 @@ def _build_case_item(case: Dict[str, Any], default_endpoint: str, default_method
             f'pm.test.skip({json.dumps(f"[NOT CHECKED] {title} — {NOTHING_TO_CHECK_REASON}")}, function () {{}});',
         ]
     else:
-        script_lines = _build_test_script(expected, endpoint, stability, request_method=method)
+        script_lines = _build_test_script(expected, endpoint, stability, request_method=method,
+                                          status_only=status_only_case(case, endpoint, method))
         if expects_only_5xx(case):
             # As in the app: only a 5xx reply can show this; a healthy reply
             # is a skip, never a failure.
@@ -243,7 +249,8 @@ def _build_assertion_item(assertion: Dict[str, Any], endpoint: str, method: str,
             f'pm.test.skip({json.dumps(f"[NOT CHECKED] [{severity}] {category}: {rule} — {skip_reason}")}, function () {{}});',
         ]
     else:
-        script_lines = postman_lines(plan, f"[{severity}] {category}: {rule}")
+        label = STATUS_ONLY_SUFFIX if status_only_plan(plan) else ""
+        script_lines = postman_lines(plan, f"[{severity}] {category}: {rule}{label}")
 
     return {
         "name": f"[{severity}] {rule}",

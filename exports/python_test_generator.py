@@ -19,7 +19,9 @@ from core.test_executor import (
     expects_only_5xx,
     export_request_headers,
 )
-from exports.rule_translator import PY_HELPERS, plan_rule, pytest_lines, status_only_content_reason
+from exports.rule_translator import (PY_HELPERS, STATUS_ONLY_PY_COMMENT, plan_rule, pytest_lines,
+                                     status_only_case, status_only_content_reason,
+                                     status_only_plan)
 
 
 def _py_str_literal(value: str) -> str:
@@ -100,6 +102,9 @@ def _build_assertions_for_case(case: Dict[str, Any], sample: Any, request_url: s
     it can judge becomes asserts (a part it can't judge doesn't decide the
     card, as in the app)."""
     lines = []
+    if status_only_case(case, request_url, request_method):
+        # As in the app: a PASS here proves the status code only.
+        lines.append(f"    {STATUS_ONLY_PY_COMMENT}")
     expected = case.get("expected", {}) or {}
     status_code = expected.get("status_code")
     if status_code is not None:
@@ -280,6 +285,8 @@ def _generate_assertion_tests(assertions: List[Dict[str, Any]], sample: Any, end
                 "    response = _make_request(HTTP_METHOD, ENDPOINT)",
                 "    data = _json(response)",
             ]
+            if status_only_plan(plan):
+                test_lines.append(f"    {STATUS_ONLY_PY_COMMENT}")
             test_lines.extend(pytest_lines(plan, sample))
         tests.append("\n".join(test_lines))
 

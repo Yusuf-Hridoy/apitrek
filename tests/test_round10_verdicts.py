@@ -19,7 +19,7 @@ from core import test_executor
 from core.assertion_rules import ERROR_CODE_ON_CARD_REASON, borrowed_value_reason
 from core.deterministic_generator import _derive_assertions
 from core.generator import _derive_default_assertions, flag_borrowed_values
-from core.test_executor import _run_assertion_rule, execute_test_case
+from core.test_executor import STATUS_ONLY_NOTE, _run_assertion_rule, execute_test_case
 
 USER = {"id": 1, "name": "a", "email": "a@b.co"}
 
@@ -141,7 +141,9 @@ def test_scenario_assertion_on_the_normal_request_is_judged():
             "same_request_as": "TC-POS-01", "expected": {}}
     result, _ = _run(card)
     assert result["outcome"] == "passed"
-    assert result["assertion_results"][-1]["detail"] == "Expected HTTP 200, got 200"
+    # Round 11.1: only the status was judged, and the PASS says so.
+    assert result["assertion_results"][-1]["detail"] == f"Expected HTTP 200, got 200 · {STATUS_ONLY_NOTE}"
+    assert result["status_only"] is True
 
 
 def test_scenario_assertion_from_another_request_points_there():

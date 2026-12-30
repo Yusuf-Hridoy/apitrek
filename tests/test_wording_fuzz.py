@@ -477,6 +477,20 @@ def _run_card(title, code):
         return execute_test_case(case, "https://api.example.com/x", "GET")
 
 
+def _check_label(tally, title, result, judged_line):
+    """Round 11.1: every status-only PASS says so; a card with a judged rule
+    line never does. A missing label lets a card look as if it proved more
+    (P2); a label on a judged card hides what it proved (P1)."""
+    if result["outcome"] != "passed":
+        if result.get("status_only"):
+            tally.wrong["P1"].append(f"{title} ({result['outcome']} with the status-only label)")
+        return
+    if judged_line and result.get("status_only"):
+        tally.wrong["P1"].append(f"{title} (judged rule line, but labelled status only)")
+    if not judged_line and not result.get("status_only"):
+        tally.wrong["P2"].append(f"{title} (status-only PASS without the label)")
+
+
 def test_cards_that_need_a_faked_reply():
     tally = Tally("cards")
     for title in RESPONSE_SIDE:
@@ -486,12 +500,14 @@ def test_cards_that_need_a_faked_reply():
         details = " ".join(a.get("detail", "") for a in result["assertion_results"])
         if result["outcome"] != "needs_review" or MISBEHAVING_SERVER_REASON not in details:
             tally.wrong["P2"].append(f"{title} (should need a mock server)")
+        _check_label(tally, title, result, judged_line=False)
     for title in REQUEST_SIDE:
         tally.rules += 1
         result = _run_card(title, 400)
         tally.counts[OUTCOME[result["outcome"]]] += 1
         if result["outcome"] != "passed":
             tally.wrong["P1"].append(f"{title} (should run: {result['outcome']})")
+        _check_label(tally, title, result, judged_line=False)
     # Round 11: a 2xx card that PASSED on its status alone is proof only when
     # it doesn't talk about the reply's content. Run through the runner: the
     # verdict is decided after the reply.
@@ -502,6 +518,7 @@ def test_cards_that_need_a_faked_reply():
         details = " ".join(a.get("detail", "") for a in result["assertion_results"])
         if result["outcome"] != "needs_review" or STATUS_ONLY_CONTENT_REASON not in details:
             tally.wrong["P2"].append(f"{title} (status only: {result['outcome']})")
+        _check_label(tally, title, result, judged_line=False)
         for rule, outcome in (("'id' equals 1", "passed"), ("'id' equals 2", "failed"),
                               ("'email' must be a valid string", "needs_review")):
             tally.rules += 1
@@ -510,11 +527,13 @@ def test_cards_that_need_a_faked_reply():
             if result["outcome"] != outcome:
                 tally.wrong["P2" if result["outcome"] == "passed" else "P1"].append(
                     f"{title} + {rule} ({result['outcome']}, should be {outcome})")
+            _check_label(tally, f"{title} + {rule}", result, judged_line=outcome != "needs_review")
         tally.rules += 1
         result = _run_reply_card(title, 500)
         tally.counts[OUTCOME[result["outcome"]]] += 1
         if result["outcome"] != "failed":
             tally.wrong["P2"].append(f"{title} (status 500: {result['outcome']})")
+        _check_label(tally, title, result, judged_line=False)
     for title in PLAIN_CARDS:
         for status, outcome in ((200, "passed"), (500, "failed")):
             tally.rules += 1
@@ -523,6 +542,14 @@ def test_cards_that_need_a_faked_reply():
             if result["outcome"] != outcome:
                 tally.wrong["P1" if outcome == "passed" else "P2"].append(
                     f"{title} (got {status}: {result['outcome']}, should be {outcome})")
+            _check_label(tally, title, result, judged_line=False)
+        # Round 11.1: a judged rule line makes it a plain PASS.
+        tally.rules += 1
+        result = _run_reply_card(title, 200, "'id' equals 1")
+        tally.counts[OUTCOME[result["outcome"]]] += 1
+        if result["outcome"] != "passed":
+            tally.wrong["P1"].append(f"{title} + 'id' equals 1 ({result['outcome']})")
+        _check_label(tally, f"{title} + 'id' equals 1", result, judged_line=True)
     for title, expects in (("Server returns 404 for unknown user", 404),
                            ("Negative numeric ID", 404), ("Password returned in response", 401)):
         # Not 2xx: the status keeps its verdict.
@@ -531,6 +558,7 @@ def test_cards_that_need_a_faked_reply():
         tally.counts[OUTCOME[result["outcome"]]] += 1
         if result["outcome"] != "passed":
             tally.wrong["P1"].append(f"{title} (should run: {result['outcome']})")
+        _check_label(tally, title, result, judged_line=False)
     tally.finish()
 
 
@@ -563,6 +591,15 @@ CONTENT_CARDS = [
     "Array of tags is returned", "Absent optional field is left out",
     "Secrets never appear in the reply", "Undocumented attribute appears for admins",
     "Additional metadata block is returned", "Values are trimmed of whitespace",
+    # Round 11.1: the held-out set, and security-type titles.
+    "Reply includes debug information", "Timestamps are returned without timezone",
+    "Nested company record lacks a name", "Boolean flags returned as strings",
+    "Email addresses are not masked", "Hashed passwords leak in the user object",
+    "API keys show up in the profile reply", "Admin role flag visible to normal users",
+    "Phone numbers are returned as strings", "Passwords are stored as plaintext",
+    "Card number shown in plain text", "SSN is unmasked in the reply",
+    "Token sent in the header leaks into the reply",
+    "API key in the query string is disclosed in the body",
 ]
 PLAIN_CARDS = [
     # Chrome round 11.
@@ -585,6 +622,10 @@ PLAIN_CARDS = [
     "Health check endpoint is up", "Trailing slash in the URL", "Second page of results",
     "Default limit applied", "Case-insensitive search", "Unicode name in the query",
     "Existing user lookup", "Send id as a string instead of number",
+    # Round 11.1.
+    "Fetch user number one", "Look up an existing account", "Happy path for user lookup",
+    "Retrieve the first record", "Fetch user number 1", "Get page number 2",
+    "Call without the page parameter", "Request without the Accept header",
 ]
 
 

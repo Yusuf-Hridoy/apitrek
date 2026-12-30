@@ -10,7 +10,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 import pytest
 import requests
-from core.test_executor import _run_assertion_rule, execute_test_case, execute_test_suite
+from core.test_executor import STATUS_ONLY_NOTE, _run_assertion_rule, execute_test_case, execute_test_suite
 
 ENDPOINT = "https://api.example.com/items/1"
 
@@ -292,7 +292,8 @@ def test_list_of_expected_status_codes(mock_request):
     assert result["expected_status"] == [200, 429]  # original value kept
     status = [a for a in result["assertion_results"] if a.get("kind") != "info"][0]
     assert status["assertion"] == "Status code is 200 or 429"
-    assert status["detail"] == "Expected HTTP 200 or 429, got 200"
+    # Round 11.1: a status-only PASS says so.
+    assert status["detail"] == f"Expected HTTP 200 or 429, got 200 · {STATUS_ONLY_NOTE}"
 
     mock_request.return_value = _mock_response(status=500)
     result = execute_test_case(case, ENDPOINT, "GET")
@@ -308,7 +309,7 @@ def test_single_expected_status_keeps_today_wording(mock_request):
         ENDPOINT, "GET")
     status = [a for a in result["assertion_results"] if a.get("kind") != "info"][0]
     assert status["assertion"] == "Status code is 200"
-    assert status["detail"] == "Expected HTTP 200, got 200"
+    assert status["detail"] == f"Expected HTTP 200, got 200 · {STATUS_ONLY_NOTE}"
 
 
 # --- Four outcomes -----------------------------------------------------------

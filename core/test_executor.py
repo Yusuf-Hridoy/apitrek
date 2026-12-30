@@ -277,7 +277,34 @@ _REPLY_CONTENT_RE = re.compile(
     r"visible|sensitive|pii|password\w*|secrets?|tokens?|credentials?|stack\s*trace|"
     r"error\s+(?:message|page|details)|body|payload|json|xml|html|encod\w*|truncat\w*|"
     r"corrupt\w*|malformed|duplicate\w*|stale|cached\s+data|order(?:ing)?\s+of|"
-    r"array|object|type|format)\b",
+    r"array|object|type|format|"
+    # Round 11.1: the obvious cases a status can't show.
+    r"information|flags?|masked|unmasked|timezone|timestamps?|strings?|booleans?|roles?|"
+    r"admin|internal|debug|hash\w*|nested|lacks|plain\s*text)\b"
+    # "number one" and "page number 2" name a thing; "numbers are strings"
+    # is about content.
+    r"|\bnumbers?\b(?!\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|ten)\b)"
+    # "Record lacks a name" is about content; "Retrieve the first record"
+    # names what is fetched.
+    r"|\brecords?\s+(?:lacks?|has|have|contains?|includes?|is|are|shows?|holds?|misses|"
+    r"missing|without)\b"
+    # "without the page parameter" is about the request.
+    r"|\bwithout\b(?!\s+(?:the\s+|an?\s+)?(?:[\w'-]+\s+){0,3}(?:param\w*|headers?)\b)",
+    re.IGNORECASE,
+)
+# A security-type title can't pass on its status alone. When it also talks
+# about the request, it does when it says the reply shows the secret ("Token
+# sent in the header leaks into the reply"); "Send a Bearer token on a public
+# endpoint" is a login check and keeps its status verdict.
+_SECURITY_CONTENT_RE = re.compile(
+    r"\b(?:password\w*|secrets?|tokens?|api[\s_-]*keys?|credentials?|pii|ssn|"
+    r"social\s+security|card\s+numbers?|hash\w*|internal|debug|admin|roles?|masked|unmasked|"
+    r"expos\w*|leak\w*|disclos\w*)\b",
+    re.IGNORECASE,
+)
+_SHOWN_IN_REPLY_RE = re.compile(
+    r"\b(?:expos\w*|leak\w*|disclos\w*|reveal\w*|visible|shows?\s+up|shown|echo\w*|returned|"
+    r"appears?|plain\s*text|unmasked|not\s+masked|in\s+(?:the\s+)?(?:reply|response|body|payload))\b",
     re.IGNORECASE,
 )
 _ABOUT_THE_REQUEST_RE = re.compile(
@@ -303,7 +330,34 @@ def content_card_2xx(test_case: Dict[str, Any]) -> bool:
     if not codes or not all(isinstance(c, int) and 200 <= c < 300 for c in codes):
         return False
     text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
-    return bool(_REPLY_CONTENT_RE.search(text)) and not _ABOUT_THE_REQUEST_RE.search(text)
+    security = bool(_SECURITY_CONTENT_RE.search(text))
+    if not (security or _REPLY_CONTENT_RE.search(text)):
+        return False
+    if not _ABOUT_THE_REQUEST_RE.search(text):
+        return True
+    return security and bool(_SHOWN_IN_REPLY_RE.search(text))
+
+
+# Round 11.1: a PASS with nothing judged but the status code says so, on the
+# card and in History (the note ends the status line, which is stored).
+STATUS_ONLY_NOTE = "Only the status code was checked. Nothing in the reply body was checked."
+
+
+def status_only_rule(rule: Any) -> bool:
+    """True when every part of the rule is a status check ("status code is
+    200", "status code is not 500"), read as the checker splits it."""
+    text = normalize_rule(rule)
+    found = status_condition(text)
+    if found is not None:
+        text = found["rest"]
+    parts = split_rule(text)
+    if not parts:
+        return False
+    for part in parts:
+        part, _present = split_when_present(part)
+        if negated_status_codes(part) is None and status_code_rule(part) is None:
+            return False
+    return True
 
 
 _MISSING_FIELD_TITLE_RE = re.compile(r"\bmissing\s+(?:mandatory|required)\s+field\b", re.IGNORECASE)
@@ -2189,6 +2243,7 @@ def execute_test_case(
             response_data = None
 
         status_entry = None
+        status_lines = []
         if expected_codes:
             joined = " or ".join(str(c) for c in expected_codes)
             status_entry = {
@@ -2197,6 +2252,7 @@ def execute_test_case(
                 "detail": f"Expected HTTP {joined}, got {actual_status}",
             }
             assertion_results.append(status_entry)
+            status_lines.append(status_entry)
 
         if unjudged_reason is None and not 500 <= actual_status < 600 \
                 and expects_only_5xx(test_case, expected_codes):
@@ -2233,6 +2289,8 @@ def execute_test_case(
             assertion_results.append({
                 "assertion": rule, "passed": ok, "detail": detail, "verifiable": verifiable,
             })
+            if status_only_rule(rule):
+                status_lines.append(assertion_results[-1])
 
         if unjudged_reason is None and status_entry is not None and status_entry["passed"] \
                 and content_card_2xx(test_case):
@@ -2267,6 +2325,8 @@ def execute_test_case(
                 "assertion": test_case["rule"], "passed": ok, "detail": detail,
                 "verifiable": verifiable,
             })
+            if not borrowed and status_only_rule(rule):
+                status_lines.append(assertion_results[-1])
         elif case_has_nothing_to_check(test_case):
             assertion_results.append({
                 "assertion": "Nothing to check", "passed": False,
@@ -2296,6 +2356,7 @@ def execute_test_case(
 
     duration_ms = int((time.perf_counter() - start) * 1000)
 
+    status_only = False
     if error_message is None:
         # Info entries (what was sent) are not checks and never count.
         checks = [a for a in assertion_results if a.get("kind") != "info"]
@@ -2309,6 +2370,11 @@ def execute_test_case(
             outcome = "failed"
         elif verifiable_checks:
             outcome = "passed"
+            # Nothing but the status code was judged: the PASS says so.
+            status_only = all(any(a is line for line in status_lines) for a in verifiable_checks)
+            if status_only:
+                first = verifiable_checks[0]
+                first["detail"] = f"{first['detail']} · {STATUS_ONLY_NOTE}"
         else:
             # Nothing was checkable (or nothing to check): honest
             # "needs review", never a pass.
@@ -2319,6 +2385,7 @@ def execute_test_case(
         "title": test_case.get("title") or test_case.get("rule") or "Untitled",
         "passed": outcome == "passed",
         "outcome": outcome,
+        "status_only": status_only,
         "expected_status": expected_status,
         "actual_status": actual_status,
         "actual_response_preview": preview,

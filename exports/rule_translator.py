@@ -126,6 +126,32 @@ def status_only_content_reason(case: Dict[str, Any], request_url: Optional[str] 
     return STATUS_ONLY_CONTENT_REASON
 
 
+def status_only_plan(plan: Dict[str, Any]) -> bool:
+    """A planned rule that checks nothing but the status code."""
+    return "parts" in plan and all(p["kind"] == "status" for p in plan["parts"])
+
+
+def status_only_case(case: Dict[str, Any], request_url: Optional[str] = None,
+                     request_method: Optional[str] = None) -> bool:
+    """As in the app: a card whose only checks are on the status code (its
+    other rules are skips, or it has none). Its export says so."""
+    expected = case.get("expected") or {}
+    checked = expected.get("status_code") is not None
+    for rule in expected.get("validation_rules") or []:
+        plan = plan_rule(rule, assertion_card=False, request_url=request_url,
+                         request_method=request_method)
+        if "skip" in plan:
+            continue
+        if not status_only_plan(plan):
+            return False
+        checked = True
+    return checked
+
+
+STATUS_ONLY_PY_COMMENT = "# Only the status code is checked here."
+STATUS_ONLY_SUFFIX = " (status only)"
+
+
 # --- planning -------------------------------------------------------------------
 
 def plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str] = None,

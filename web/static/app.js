@@ -813,9 +813,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const statusSpan = outcome === 'not_run' ? ''
             : `<span class="outcome-status">${headLine}</span>`;
         let html = `<div class="outcome ${ui.stripClass}">
-            <span class="outcome-verdict">${ui.verdict}</span>
+            <span class="outcome-verdict">${escapeHtml(window.ApitrekFormat.badgeText(result, ui.verdict))}</span>
             ${statusSpan}
         </div>`;
+        if (window.ApitrekFormat.isStatusOnly(result)) {
+            // Never looks as if it proved more than the status code.
+            html += `<div class="detail-row status-only-note">${escapeHtml(window.ApitrekFormat.STATUS_ONLY_NOTE)}</div>`;
+        }
 
         if (result.error_message) {
             // A refused/blocked/skipped request is neutral info, not a red failure.
@@ -887,7 +891,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Status badge in the compact row
         const badge = entry.el.querySelector('.status-badge');
         badge.className = `status-badge ${ui.badgeClass}`;
-        badge.textContent = ui.badge;
+        badge.textContent = window.ApitrekFormat.badgeText(result, ui.badge);
 
         updateGroundBadge(entry, outcomeOf(result));
         entry.detailsEl.innerHTML = buildDetailsHtml(result, entry.data);
@@ -1110,12 +1114,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Execution summary bar (shared by Run All and history restore) -------
     function tallyRunOutcomes() {
-        const tally = { passed: 0, failed: 0, needsReview: 0, notRun: 0, skipped: 0, totalDuration: 0 };
+        const tally = { passed: 0, statusOnly: 0, failed: 0, needsReview: 0, notRun: 0, skipped: 0, totalDuration: 0 };
         caseCards.forEach((entry) => {
             if (!entry.execResult) return;
             tally.totalDuration += entry.execResult.duration_ms || 0;
             const outcome = outcomeOf(entry.execResult);
-            if (outcome === 'passed') { tally.passed++; }
+            if (outcome === 'passed') {
+                tally.passed++;
+                if (window.ApitrekFormat.isStatusOnly(entry.execResult)) tally.statusOnly++;
+            }
             else if (outcome === 'failed') { tally.failed++; }
             else if (outcome === 'needs_review') { tally.needsReview++; }
             else if (outcome === 'skipped') { tally.skipped++; }
@@ -1130,7 +1137,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const decided = tally.passed + tally.failed;
         const rate = decided ? Math.round((tally.passed / decided) * 100) : 0;
         let barHtml = '';
-        if (tally.passed) barHtml += `<span>✅ ${tally.passed} Passed</span>`;
+        if (tally.passed) barHtml += `<span>✅ ${window.ApitrekFormat.passedSummary(tally.passed, tally.statusOnly)}</span>`;
         if (tally.failed) barHtml += `<span>❌ ${tally.failed} Failed</span>`;
         if (tally.needsReview) barHtml += `<span>⚠ ${tally.needsReview} Needs review</span>`;
         if (tally.notRun) barHtml += `<span>⊘ ${tally.notRun} Not run</span>`;

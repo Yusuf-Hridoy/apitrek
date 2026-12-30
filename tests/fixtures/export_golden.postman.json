@@ -31,7 +31,7 @@
           "listen": "test",
           "script": {
             "exec": [
-              "pm.test(\"Status code is 200\", function () {",
+              "pm.test(\"Status code is 200 (status only)\", function () {",
               "    pm.response.to.have.status(200);",
               "});",
               ""
@@ -67,7 +67,7 @@
           "listen": "test",
           "script": {
             "exec": [
-              "pm.test(\"Status code is 404\", function () {",
+              "pm.test(\"Status code is 404 (status only)\", function () {",
               "    pm.response.to.have.status(404);",
               "});",
               ""
@@ -107,9 +107,9 @@
               "(function () {",
               "    var result = apitrek({\"condition\": null, \"parts\": [{\"kind\": \"status\", \"codes\": [200], \"negated\": false}]});",
               "    if (result.skip) {",
-              "        pm.test.skip(\"[high] status_code: Response status code is 200\" + ' \u2014 ' + result.skip, function () {});",
+              "        pm.test.skip(\"[high] status_code: Response status code is 200 (status only)\" + ' \u2014 ' + result.skip, function () {});",
               "    } else {",
-              "        pm.test(\"[high] status_code: Response status code is 200\", function () {",
+              "        pm.test(\"[high] status_code: Response status code is 200 (status only)\", function () {",
               "            pm.expect(result.fail || null, result.fail).to.equal(null);",
               "        });",
               "    }",

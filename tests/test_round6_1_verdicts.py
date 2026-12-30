@@ -26,7 +26,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import pytest
 
 from core import test_executor
-from core.test_executor import MISBEHAVING_SERVER_REASON, _run_assertion_rule, execute_test_case
+from core.test_executor import (MISBEHAVING_SERVER_REASON, STATUS_ONLY_NOTE, _run_assertion_rule,
+                                execute_test_case)
 from exports.postman_generator import generate_postman_collection
 from exports.python_test_generator import generate_pytest_script
 
@@ -57,16 +58,17 @@ def status_detail(result):
 # --- Fix 1: the 8 rows ----------------------------------------------------------------
 
 @pytest.mark.parametrize("title,code,status,category,outcome,detail", [
+    # Round 11.1: a status-only PASS says so.
     ("Server returns 404 for an unknown user", 404, 404, "negative", "passed",
-     "Expected HTTP 404, got 404"),
+     f"Expected HTTP 404, got 404 · {STATUS_ONLY_NOTE}"),
     ("Server returns 400 for a non-numeric id", 400, 400, "negative", "passed",
-     "Expected HTTP 400, got 400"),
+     f"Expected HTTP 400, got 400 · {STATUS_ONLY_NOTE}"),
     # Round 11: not a mock server, but "data" is reply content: a
     # status-only PASS isn't proof of it.
     ("Mock data: user with id 5", 200, 200, "positive", "needs_review",
      "Expected HTTP 200, got 200 · This test is about what the reply contains, but only the "
      "status was checked. Check the reply yourself, or add a rule for it."),
-    ("Internal error", 500, 500, "negative", "passed", "Expected HTTP 500, got 500"),
+    ("Internal error", 500, 500, "negative", "passed", f"Expected HTTP 500, got 500 · {STATUS_ONLY_NOTE}"),
     ("Internal error", 500, 200, "negative", "needs_review",
      f"Expected HTTP 500, got 200 · {MISBEHAVING_SERVER_REASON}"),
     ("Malformed JSON response handling", 500, 200, "edge", "needs_review",
@@ -97,7 +99,7 @@ def test_ordinary_title_exports_as_a_normal_test():
     assert "    assert response.status_code == 404" in body
     item = json.loads(generate_postman_collection(URL, "GET", data))["item"][0]
     assert item["event"][0]["script"]["exec"][:2] == [
-        'pm.test("Status code is 404", function () {', "    pm.response.to.have.status(404);"]
+        'pm.test("Status code is 404 (status only)", function () {', "    pm.response.to.have.status(404);"]
 
 
 def test_only_5xx_card_exports_with_the_guard():
@@ -106,9 +108,10 @@ def test_only_5xx_card_exports_with_the_guard():
     script = generate_pytest_script(URL, "GET", data)
     ast.parse(script)
     body = script.split("def test_negative_internal_error():")[1].splitlines()
-    assert body[3:6] == [
+    assert body[3:7] == [
         "    if response.status_code < 500:",
         f"        pytest.skip({MISBEHAVING_SERVER_REASON!r})",
+        "    # Only the status code is checked here.",
         "    assert response.status_code == 500",
     ]
     exec_lines = json.loads(generate_postman_collection(URL, "GET", data))["item"][0]["event"][0]["script"]["exec"]
