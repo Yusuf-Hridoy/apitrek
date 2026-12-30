@@ -633,6 +633,7 @@ def generate_test_cases(
     sample_response: Optional[Any] = None,
     mistral_client: Optional[MistralClient] = None,
     auth_state: Optional[Dict[str, Any]] = None,
+    sample_status: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Generate structured API test cases for the given endpoint.
@@ -646,6 +647,8 @@ def generate_test_cases(
             Mistral with automatic fallback to Groq / GitHub Models.
         auth_state: Optional auth classification (classify_auth result), told
             to the AI as context. Header names only — never values.
+        sample_status: The auto-fetched status, when there was one. The
+            built-in success card expects it when it was 2xx.
 
     Returns:
         Dict conforming to the strict output JSON schema, or an error-safe variant.
@@ -678,7 +681,8 @@ def generate_test_cases(
         client = mistral_client or AIRouter()
     except Exception as e:
         # No providers available at all — degrade to deterministic floor rather than hard-failing.
-        parsed = generate_deterministic_cases(endpoint, method, sample_response)
+        parsed = generate_deterministic_cases(endpoint, method, sample_response,
+                                              sample_status=sample_status)
         parsed["_degraded_reason"] = f"AI providers unavailable ({e}); generated baseline cases deterministically."
         parsed["_degraded"] = True
         # Skip the LLM path entirely and proceed through the shared finalization below.
@@ -688,7 +692,8 @@ def generate_test_cases(
         parsed, error = _request_and_parse(client, user_prompt)
         if error is not None:
             # LLM path failed entirely — degrade to the deterministic floor.
-            parsed = generate_deterministic_cases(endpoint, method, sample_response)
+            parsed = generate_deterministic_cases(endpoint, method, sample_response,
+                                              sample_status=sample_status)
             parsed["_degraded_reason"] = f"AI providers unavailable ({error.get('_error', 'unknown')}); generated baseline cases deterministically."
             parsed["_degraded"] = True
 

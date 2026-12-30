@@ -33,9 +33,12 @@ import pytest
 from core import test_executor
 from core.test_executor import (
     MISBEHAVING_SERVER_REASON,
+    SECURITY_STATUS_ONLY_REASON,
     _run_assertion_rule,
     execute_test_case,
     guard_mutations,
+    security_card,
+    status_only_reason,
 )
 from tests.conftest import FUZZ_COUNTS
 
@@ -505,7 +508,11 @@ def test_cards_that_need_a_faked_reply():
         tally.rules += 1
         result = _run_card(title, 400)
         tally.counts[OUTCOME[result["outcome"]]] += 1
-        if result["outcome"] != "passed":
+        if security_card({"title": title, "expected": {"status_code": 400}}):
+            # Round 12: a security title is Needs review on its status alone.
+            if result["outcome"] == "passed":
+                tally.wrong["P2"].append(f"{title} (security title passed on its status)")
+        elif result["outcome"] != "passed":
             tally.wrong["P1"].append(f"{title} (should run: {result['outcome']})")
         _check_label(tally, title, result, judged_line=False)
     # Round 11: a 2xx card that PASSED on its status alone is proof only when
@@ -516,7 +523,9 @@ def test_cards_that_need_a_faked_reply():
         result = _run_reply_card(title, 200)
         tally.counts[OUTCOME[result["outcome"]]] += 1
         details = " ".join(a.get("detail", "") for a in result["assertion_results"])
-        if result["outcome"] != "needs_review" or STATUS_ONLY_CONTENT_REASON not in details:
+        # Round 12: a security title gives the security reason.
+        reason = status_only_reason({"title": title, "expected": {"status_code": 200}})
+        if result["outcome"] != "needs_review" or reason not in details:
             tally.wrong["P2"].append(f"{title} (status only: {result['outcome']})")
         _check_label(tally, title, result, judged_line=False)
         for rule, outcome in (("'id' equals 1", "passed"), ("'id' equals 2", "failed"),
@@ -551,8 +560,9 @@ def test_cards_that_need_a_faked_reply():
             tally.wrong["P1"].append(f"{title} + 'id' equals 1 ({result['outcome']})")
         _check_label(tally, f"{title} + 'id' equals 1", result, judged_line=True)
     for title, expects in (("Server returns 404 for unknown user", 404),
-                           ("Negative numeric ID", 404), ("Password returned in response", 401)):
-        # Not 2xx: the status keeps its verdict.
+                           ("Negative numeric ID", 404), ("Invalid token returns 401", 401)):
+        # Not 2xx: the status keeps its verdict (round 12: a security title
+        # only when it expects 401/403 for refused access).
         tally.rules += 1
         result = _run_reply_card(title, expects, expects=expects)
         tally.counts[OUTCOME[result["outcome"]]] += 1
@@ -665,8 +675,14 @@ STATUS_CONTEXT = [
     "when If-None-Match matches", "if the resource is unchanged", "for conditional requests",
     "for a matching ETag", "on successful creation", "after a redirect",
     "for scenario: Login with valid credentials", "for scenario: Pagination with limit",
-    "for HEAD requests", "for an OPTIONS preflight", "for an existing user",
+    "for HEAD requests", "for an OPTIONS preflight",
     "for scenario: Delete a user", "when the token is expired",
+]
+# Round 12: these describe the normal run; judged against the baseline when
+# it got 2xx.
+NORMAL_RUN_CONTEXT = [
+    "for an existing user", "for existing resources", "for a valid ID", "for any known record",
+    "for an existing numeric ID", "for valid input", "for the existing post", "for known users",
 ]
 OTHER_METHOD_FORMS = ["POST must return {c}", "DELETE must return {c}", "PUT must return {c}",
                       "PATCH returns {c}", "A POST request returns {c}", "DELETE requests respond with {c}"]
@@ -707,6 +723,16 @@ def test_status_rules():
         tally.counts[got] += 1
         if got != "NV":
             tally.wrong["P1" if got == "FAIL" else "P2"].append(rule)
+    for form, code, context in itertools.product(STATUS_FORMS, (200, 201, 204), NORMAL_RUN_CONTEXT):
+        # Round 12: the normal run, judged when it got 2xx; else not sent.
+        rule = f"{form.format(c=code)} {context}"
+        tally.rules += 1
+        tally.good(rule, status_verdict(rule, code))
+        tally.bad(rule, status_verdict(rule, 202), "status")
+        got = status_verdict(rule, 500)
+        tally.counts[got] += 1
+        if got != "NV":
+            tally.wrong["P1" if got == "FAIL" else "P2"].append(f"{rule} [500 baseline]")
     for form, code in itertools.product(OTHER_METHOD_FORMS, (200, 201, 204, 304)):
         # Another method's status: never judged on a GET run.
         rule = form.format(c=code)
@@ -1075,4 +1101,246 @@ def test_built_in_urls():
                 tally.counts["FAIL"] += 1
             else:
                 tally.counts["PASS"] += 1
+    tally.finish()
+
+
+# --- 16. security titles on any status (round 12) ---------------------------------------------------
+
+# The Chrome table: A = security titles on 404 cards, B = wordings round 11.1
+# missed, C = words it missed; then thirty more.
+SECURITY_TITLES = [
+    # A
+    "Password leak on bad ID", "PII exposure in error", "Stack trace not shown on bad ID",
+    "Token leak in not-found reply", "Secret not disclosed for unknown user",
+    "Internal details not revealed on 404", "Debug info hidden on bad ID",
+    "Credentials not exposed in error body", "API key leak on missing record",
+    "Hash exposure on unknown ID", "Admin data not shown for bad ID",
+    "Role leak in error message", "Masked email on not-found reply",
+    # B
+    "Password never sent back", "Salary is hidden", "SSNs check", "Passwords stay private",
+    "Secrets kept out", "Tokens not echoed", "Credential stays server-side",
+    # C
+    "JWT not in body", "CVV never returned", "PIN is hidden", "Passcode check",
+    "Date of birth hidden", "DOB not shown", "Confidential notes check",
+    "Privilege escalation check", "Permissions not listed", "IDOR on user record",
+    # Thirty more.
+    "Access token absent", "Refresh tokens check", "Card number masked", "Social security hidden",
+    "Salaries are private", "Hashed values check", "Hashes stay hidden", "Private notes check",
+    "Internal ids hidden", "Debug flag off", "Admins list hidden", "Roles check",
+    "Permission flags", "Privileges check", "Escalation path closed", "Masking works",
+    "Exposure check", "Leaks check", "Disclosure check", "Revealing nothing",
+    "Stack trace check", "Secret key check", "API keys stay out", "Apikey stays out",
+    "Credentials check", "PII check", "SSN check", "CVV check", "Passcodes check",
+    "Confidential flag",
+]
+ACCESS_REFUSED_TITLES = [
+    "Invalid token returns 401", "Expired token is rejected", "Missing token returns 401",
+    "Admin page forbidden for normal users", "Request without auth is blocked",
+    "Unauthorized role is refused", "Wrong API key is denied", "Revoked JWT rejected",
+    "Malformed token returns 401", "Request without a token returns 401",
+    "API responds with 401 when token is missing", "Bad credentials rejected",
+]
+
+
+def test_security_titles_on_any_status():
+    tally = Tally("security titles")
+    for title, code in itertools.product(SECURITY_TITLES, (200, 201, 204, 400, 404, 409, 422)):
+        # Only the status was checked: never PASSED, whatever the code.
+        tally.rules += 1
+        result = _run_reply_card(title, code, expects=code)
+        got = OUTCOME[result["outcome"]]
+        tally.bad(f"{title} [{code}]", got, "status only")
+        details = " ".join(a.get("detail", "") for a in result["assertion_results"])
+        if SECURITY_STATUS_ONLY_REASON not in details:
+            tally.wrong["P2"].append(f"{title} [{code}] (no security reason)")
+        # A wrong status still fails.
+        tally.rules += 1
+        got = OUTCOME[_run_reply_card(title, 500, expects=code)["outcome"]]
+        tally.counts[got] += 1
+        if got != "FAIL":
+            tally.wrong["P2"].append(f"{title} [{code}, got 500] ({got})")
+        # A real rule is a real check.
+        tally.rules += 1
+        good = _run_reply_card(title, code, rule="Must not expose a 'password' field", expects=code)
+        tally.good(f"{title} [{code}] + absence rule", OUTCOME[good["outcome"]])
+    for title, code in itertools.product(ACCESS_REFUSED_TITLES, (401, 403)):
+        # Refused access on a 401/403 card: the status is the test.
+        tally.rules += 1
+        result = _run_reply_card(title, code, expects=code)
+        got = OUTCOME[result["outcome"]]
+        tally.counts[got] += 1
+        if got != "PASS":
+            tally.wrong["P1"].append(f"{title} [{code}] ({got})")
+        _check_label(tally, title, result, judged_line=False)
+    tally.finish()
+
+
+# --- 17. loose absence names (round 12) -------------------------------------------------------------
+
+SENSITIVE_NAMES = [["password"], ["api", "key"], ["access", "token"], ["secret"], ["ssn"],
+                   ["card", "number"], ["date", "of", "birth"], ["salary"], ["auth", "token"],
+                   ["private", "key"]]
+ABSENCE_RULE_FORMS = ["Must not expose a '{f}' field", "Response must not contain '{f}'",
+                      "'{f}' must never be returned", "{f}_not_present",
+                      "Response should not include field '{f}'", "No '{f}' field in the response"]
+
+
+def _name_variants(words):
+    camel = words[0] + "".join(w.title() for w in words[1:])
+    return {"_".join(words), "_".join(words).upper(), camel, camel[0].upper() + camel[1:],
+            "-".join(words), "-".join(words).upper(), " ".join(words), "".join(words),
+            "".join(words).upper(), "_".join(w.title() for w in words)}
+
+
+def test_loose_absence_names():
+    tally = Tally("loose absence names")
+    for words in SENSITIVE_NAMES:
+        variants = sorted(_name_variants(words))
+        rule_names = [v for v in variants if " " not in v and "-" not in v]
+        for named, present, form in itertools.product(rule_names, variants, ABSENCE_RULE_FORMS):
+            rule = form.format(f=named)
+            if form == "{f}_not_present" and "_" in named and named.lower() != named:
+                continue
+            for body in ({"id": 1, present: "x"}, {"id": 1, "user": {present: "x"}},
+                         {"data": [{"id": 1}, {"id": 2, present: "x"}]}):
+                tally.rules += 1
+                tally.bad(rule, verdict(rule, body), f"'{present}' present")
+            # A longer name that holds it as a word part: never PASSED.
+            for longer in ("user" + present[0].upper() + present[1:], f"{present}_hash"):
+                tally.rules += 1
+                tally.bad(rule, verdict(rule, {"id": 1, longer: "x"}), f"'{longer}' present")
+            tally.rules += 1
+            tally.good(rule, verdict(rule, {"id": 1, "name": "a"}))
+    tally.finish()
+
+
+# --- 18. "headers" in the body and in the HTTP reply (round 12) -------------------------------------
+
+HEADERS_BODY = {"args": {}, "headers": {"Host": "httpbin.org", "Accept": "*/*"},
+                "origin": "1.2.3.4", "url": "https://httpbin.org/get"}
+HEADERS_HTTP = {"Content-Type": "application/json", "Server": "gunicorn", "Accept": "*/*"}
+# (rule, reading): the 6 Chrome rows first.
+HEADERS_RULES = [
+    ("headers must contain 'Host'", "both"), ("headers object must contain 'Host'", "body"),
+    ("headers must contain a 'Content-Type' key", "body"),
+    ("headers must contain 'Content-Type'", "both"), ("headers field must include 'Accept'", "body"),
+    ("headers must include 'Server'", "both"),
+    ("response headers must contain 'Content-Type'", "http"), ("HTTP headers must contain 'Host'", "http"),
+    ("reply headers must include 'Server'", "http"), ("headers key 'Host' must be present", "body"),
+    ("headers must have 'Accept'", "both"), ("headers object must not contain 'Server'", "body"),
+    ("headers must not contain 'X-Secret'", "both"),
+]
+
+
+def _headers_truth(rule, reading, body, http):
+    name = re.search(r"'([^']+)'", rule).group(1).lower()
+    in_body = any(k.lower() == name for k in (body.get("headers") or {}))
+    in_http = any(k.lower() == name for k in http)
+    absent = " not " in f" {rule} "
+    value = {"body": in_body, "http": in_http,
+             "both": in_body if in_body == in_http else None}[reading]
+    if value is None:
+        return None
+    return (not value) if absent else value
+
+
+def test_body_or_http_headers():
+    tally = Tally("body or HTTP headers")
+    other_body = {"headers": {"Content-Type": "application/json", "Server": "x"}, "url": "u"}
+    for (rule, reading), body in itertools.product(HEADERS_RULES, (HEADERS_BODY, other_body)):
+        tally.rules += 1
+        got = verdict(rule, body, 200, dict(HEADERS_HTTP))
+        truth = _headers_truth(rule, reading, body, HEADERS_HTTP)
+        if truth is None:
+            tally.counts[got] += 1
+            if got != "NV":
+                tally.wrong["P1" if got == "FAIL" else "P2"].append(f"{rule} (they differ, got {got})")
+        elif truth:
+            tally.good(rule, got)
+        else:
+            tally.bad(rule, got, "header check")
+    tally.finish()
+
+
+# --- 19. a write method needs one confirm (round 12) ------------------------------------------------
+
+@pytest.fixture()
+def write_client(tmp_path, monkeypatch):
+    import ipaddress
+    from fastapi.testclient import TestClient
+    from core import url_guard
+    from web.app import app
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "fuzz.db"))
+    real_resolve = url_guard._resolve_all_ips
+
+    def _resolve(host, port):
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            return ["93.184.216.34"]
+        return real_resolve(host, port)
+    monkeypatch.setattr("core.url_guard._resolve_all_ips", _resolve)
+    app.state.limiter._limiter.storage.reset()
+    with TestClient(app) as c:
+        yield c
+    app.state.limiter._limiter.storage.reset()
+
+
+def test_write_methods_need_a_confirm(write_client):
+    tally = Tally("write-method confirm")
+    url = "https://x.io/users/1"
+    fake = {"positive_test_cases": [{"id": "TC-POS-01", "title": "Write", "description": "d",
+                                     "request": {"method": None}, "expected": {"status_code": 201}}],
+            "negative_test_cases": [], "edge_cases": [], "assertions": []}
+
+    def reply():
+        r = MagicMock()
+        r.status_code = 201
+        r.headers = {"Content-Type": "application/json"}
+        r.text = "{}"
+        r.json.return_value = {}
+        return r
+
+    def card(method, confirmed):
+        case = {"id": "TC-1", "title": "Write", "request": {"method": method},
+                "expected": {"status_code": 201}}
+        return {**case, "write_confirmed": True} if confirmed else case
+
+    def check(label, sent, confirmed):
+        tally.rules += 1
+        if confirmed and not sent:
+            tally.wrong["P1"].append(f"{label} (confirmed, not sent)")
+        elif not confirmed and sent:
+            tally.wrong["P2"].append(f"{label} (sent without a confirm)")
+        tally.counts["PASS" if bool(sent) == confirmed else "FAIL"] += 1
+
+    from web.app import app
+    for method, confirmed in itertools.product(("POST", "PUT", "PATCH", "DELETE"), (False, True)):
+        # The rate limiter would stop the run long before the checks do.
+        app.state.limiter._limiter.storage.reset()
+        # 1. auto-fetch
+        with patch("web.routes.generate.fetch_with_status",
+                   return_value={"status": 201, "body": {}, "etag": None}) as fetch, \
+                patch("web.routes.generate.generate_test_cases",
+                      return_value=json.loads(json.dumps(fake))):
+            write_client.post("/generate-tests", json={
+                "endpoint": url, "method": method, "auto_fetch": True,
+                "write_confirmed": confirmed})
+        check(f"{method} auto-fetch", fetch.called, confirmed)
+        # 2. Run All / the single Run button
+        for route, payload in (("/api/execute-single", {"test_case": card(method, confirmed)}),
+                               ("/api/execute-tests", {"test_cases": [card(method, confirmed)]})):
+            with patch.object(test_executor, "safe_request", return_value=reply()) as sent:
+                write_client.post(route, json={"endpoint": url, "method": method, **payload})
+            check(f"{method} {route}", sent.called, confirmed)
+        # 3. History → Rerun
+        with patch("web.routes.generate.generate_test_cases",
+                   return_value=json.loads(json.dumps(fake))):
+            sid = write_client.post("/generate-tests", json={
+                "endpoint": url, "method": method}).json()["_session_id"]
+        for answer in ((None, "false") if not confirmed else ("true",)):
+            query = f"?write_confirmed={answer}" if answer else ""
+            with patch.object(test_executor, "safe_request", return_value=reply()) as sent:
+                write_client.post(f"/api/history/sessions/{sid}/rerun{query}")
+            check(f"{method} rerun {answer}", sent.called, confirmed)
     tally.finish()

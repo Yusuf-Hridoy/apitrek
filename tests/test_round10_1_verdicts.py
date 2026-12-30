@@ -67,7 +67,9 @@ def test_reply_side_card_needs_a_mock_server(title):
     "Request with extra query parameter", "Send id as a string instead of number",
 ])
 def test_request_side_card_still_runs(title):
-    assert run_card(title, 400)["outcome"] == "passed"
+    # Round 12: a token title passes on its status alone only when it
+    # expects 401/403 for a refused login.
+    assert run_card(title, 401 if "401" in title else 400)["outcome"] == "passed"
 
 
 def test_exports_skip_a_reply_side_card_with_the_live_reason():

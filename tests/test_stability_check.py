@@ -374,6 +374,8 @@ def test_route_flag_on_post_skips_with_reason(client):
             "method": "POST",
             "auto_fetch": True,
             "stability_check": True,
+            # Round 12: a POST sample is fetched only after the user's confirm.
+            "write_confirmed": True,
         })
     assert res.status_code == 200
     stab = res.json()["stability"]

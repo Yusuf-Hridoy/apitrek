@@ -61,11 +61,13 @@ def _derive_assertions(cases: List[Dict[str, Any]], sample: Any) -> List[Dict[st
         code = expected.get("status_code")
         # Both come from this case's request (see flag_borrowed_values).
         borrowed = {"uses_request_of": case["id"]} if case.get("id") else {}
-        if code and code not in seen_codes:
-            seen_codes.add(code)
+        key = tuple(code) if isinstance(code, list) else code
+        if code and key not in seen_codes:
+            seen_codes.add(key)
+            shown = " or ".join(str(c) for c in code) if isinstance(code, list) else code
             assertions.append({
                 "category": "status_code",
-                "rule": f"Response status code is {code} for scenario: {case.get('title') or case.get('id')}",
+                "rule": f"Response status code is {shown} for scenario: {case.get('title') or case.get('id')}",
                 "severity": "high" if str(code).startswith("2") else "medium",
                 "source": "deterministic",
                 **borrowed,
@@ -117,6 +119,15 @@ def _derive_assertions(cases: List[Dict[str, Any]], sample: Any) -> List[Dict[st
 
 
 # Shown like the "no edge cases" notice when this set replaces the AI's.
+def success_status(method: str, sample_status: Optional[int] = None) -> Any:
+    """What the built-in success card expects: the auto-fetched status when
+    it was 2xx, else [200, 201] for POST, [200, 204] for DELETE, 200 for
+    the rest."""
+    if isinstance(sample_status, int) and 200 <= sample_status < 300:
+        return sample_status
+    return {"POST": [200, 201], "DELETE": [200, 204]}.get(method, 200)
+
+
 TEMPLATE_WARNING = (
     "The AI wasn't available this time, so Apitrek used its built-in test set. "
     "Generate again for AI-written tests."
@@ -127,9 +138,12 @@ def generate_deterministic_cases(
     endpoint: str,
     method: str = "GET",
     sample_response: Optional[Any] = None,
+    sample_status: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Return a deterministic, schema-conformant generation result.
+
+    ``sample_status`` is the auto-fetched status, when there was one.
 
     The output has the same keys as the LLM path so the rest of the pipeline
     (grounding, persistence, rendering) can consume it unchanged.
@@ -142,7 +156,7 @@ def generate_deterministic_cases(
     edge: List[Dict[str, Any]] = []
 
     # --- Positive case ---
-    positive_expected = {"status_code": 200}
+    positive_status = success_status(method, sample_status)
     positive_validation = []
     if sample_response is not None:
         positive_validation.append("Response body is valid JSON")
@@ -155,7 +169,7 @@ def generate_deterministic_cases(
         "category": "positive",
         "request": {"endpoint": endpoint, "method": method},
         "expected": {
-            "status_code": 200,
+            "status_code": positive_status,
             "validation_rules": positive_validation,
         },
         "source": "deterministic",

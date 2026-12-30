@@ -130,6 +130,8 @@ def execute_tests(request: Request, payload: ExecuteRequest) -> Dict[str, Any]:
             headers=payload.headers,
             body=payload.body,
             sample_etag=payload.sample_etag,
+            # A write method is sent only on a card the user confirmed.
+            confirm_writes=True,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Test execution failed: {e}")
@@ -172,6 +174,7 @@ def _execute_single(payload: ExecuteSingleRequest) -> Dict[str, Any]:
             headers=payload.headers,
             body=payload.body,
             sample_etag=payload.sample_etag,
+            confirm_writes=True,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Test execution failed: {e}")

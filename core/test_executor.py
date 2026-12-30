@@ -30,7 +30,10 @@ from core.assertion_rules import (
     rule_checks_type,
     bare_path_reason,
     each_named_field,
+    HEADERS_AMBIGUOUS_REASON,
+    body_headers_field,
     header_like_body_field,
+    headers_reading,
     header_value_matches,
     header_value_rule,
     is_numeric_string,
@@ -62,6 +65,7 @@ from core.assertion_rules import (
     key_set_rule,
     LOAD_TEST_REASON,
     status_not_sent_reason,
+    without_normal_run_clause,
     status_scope_reason,
     without_scenario_label,
     normalize_rule,
@@ -86,7 +90,10 @@ from core.assertion_rules import (
     count_matches,
     count_rule,
     each_list_name,
+    find_child_loose,
+    find_key_loose,
     find_key_path,
+    loose_absence_result,
     format_rule,
     inline_condition_reason,
     is_empty_value,
@@ -156,7 +163,9 @@ _LOAD_WORDS_RE = re.compile(
 # or 429).
 _ALWAYS_LOAD_WORDS_RE = re.compile(
     r"\bconcurren|\bparallel\b|\bthreads?\b|\bsimultaneous|\bduplicate\s+(?:\w+\s+)?requests?\b|"
-    r"\bburst|\bflood|\brate[ -]?limit|\btime[ -]?outs?\b|\bretry|\bretries\b|\bbackoff\b",
+    r"\bburst|\bflood|\brate[ -]?limit|\btime[ -]?outs?\b|\bretry|\bretries\b|\bbackoff\b|"
+    # Round 12: a slow reply ("Slow response", "Response over 5 seconds").
+    r"\bslow\w*|\bover\s+\d+(?:\.\d+)?\s*(?:s|secs?|seconds?|ms|milliseconds?|minutes?)\b",
     re.IGNORECASE,
 )
 
@@ -167,7 +176,7 @@ def _needs_load_tool(test_case: Dict[str, Any], expected_codes: List[int]) -> bo
     408/429/502/503/504 and talks about load."""
     if test_case.get("rule"):
         return False
-    text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
+    text = _card_text(test_case)
     if _ALWAYS_LOAD_WORDS_RE.search(text):
         return True
     if not expected_codes or not set(expected_codes) <= _LOAD_ONLY_CODES:
@@ -329,13 +338,71 @@ def content_card_2xx(test_case: Dict[str, Any]) -> bool:
     codes = _normalize_expected_status(_get_expected_status(test_case)) or []
     if not codes or not all(isinstance(c, int) and 200 <= c < 300 for c in codes):
         return False
-    text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
+    text = _card_text(test_case)
     security = bool(_SECURITY_CONTENT_RE.search(text))
     if not (security or _REPLY_CONTENT_RE.search(text)):
         return False
     if not _ABOUT_THE_REQUEST_RE.search(text):
         return True
     return security and bool(_SHOWN_IN_REPLY_RE.search(text))
+
+
+# Round 12: a title about sensitive data or access can't pass on its status
+# alone, whatever code it expects ("Password leak on bad ID" on a 404 card).
+# Words are matched by stem.
+SECURITY_STATUS_ONLY_REASON = (
+    "This test is about sensitive data or access, and only the status was checked. "
+    "Add a rule (for example \"Must not expose a 'password' field\") or check the reply "
+    "yourself."
+)
+_SECURITY_STEM_RE = re.compile(
+    r"\b(?:passwords?|secrets?|tokens?|jwts?|api[\s_-]*keys?|apikeys?|credentials?|pii|ssns?|"
+    r"social\s+security|card\s+numbers?|cvvs?|pins?|passcodes?|hash(?:es|ed)?|"
+    r"salary|salaries|date\s+of\s+birth|dob|confidential|private|"
+    r"internal(?!\s+(?:server\s+)?errors?)|debug\w*|admins?|roles?|permissions?|privileges?|"
+    r"escalat\w*|idor|mask(?:s|ed|ing)?|unmasked|expos\w*|leak\w*|disclos\w*|reveal\w*|"
+    r"stack\s*traces?)\b",
+    re.IGNORECASE,
+)
+# A card that expects 401/403 and whose title says access is refused tests
+# exactly that status: "Invalid token returns 401".
+_ACCESS_REFUSED_RE = re.compile(
+    r"\b(?:unauthori[sz]ed|unauthenticated|forbidden|denied|denies|deny|reject\w*|refus\w*|"
+    r"block\w*|(?:invalid|expired|missing|bad|wrong|malformed|revoked|fake|no)\s+"
+    r"(?:\w+\s+)?(?:x-)?(?:api[\s_-]*)?(?:tokens?|jwts?|logins?|credentials?|auth\w*|keys?|"
+    r"sessions?|cookies?|passwords?)|without\s+(?:an?\s+|the\s+|any\s+)?(?:x-)?(?:api[\s_-]*)?"
+    r"(?:auth\w*|logins?|tokens?|credentials?|keys?)|"
+    # "when token is missing", "API key expired"
+    r"(?:tokens?|jwts?|logins?|credentials?|keys?|sessions?|cookies?|passwords?)\s+"
+    r"(?:(?:is|are|was|were)\s+)?(?:missing|invalid|expired|absent|revoked|wrong|bad|"
+    r"malformed|omitted|not\s+(?:sent|given|provided|valid)))\b",
+    re.IGNORECASE,
+)
+
+
+def security_card(test_case: Dict[str, Any]) -> bool:
+    """True for a card whose title or description is about sensitive data or
+    access, unless it expects only 401/403 and its title is about access
+    being refused."""
+    if test_case.get("rule"):
+        return False
+    text = _card_text(test_case)
+    if not _SECURITY_STEM_RE.search(text):
+        return False
+    codes = expected_status_codes(test_case)
+    title = normalize_card_text(test_case.get("title") or test_case.get("description") or "")
+    if codes and set(codes) <= {401, 403} and _ACCESS_REFUSED_RE.search(title):
+        return False
+    return True
+
+
+def status_only_reason(test_case: Dict[str, Any]) -> Optional[str]:
+    """Why a card's status-only PASS proves nothing it is about, or None."""
+    if security_card(test_case):
+        return SECURITY_STATUS_ONLY_REASON
+    if content_card_2xx(test_case):
+        return STATUS_ONLY_CONTENT_REASON
+    return None
 
 
 # Round 11.1: a PASS with nothing judged but the status code says so, on the
@@ -381,7 +448,7 @@ def _needs_misbehaving_server(test_case: Dict[str, Any], expected_codes: List[in
     failure: Needs review before the reply is read."""
     if test_case.get("rule"):
         return False
-    text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
+    text = _card_text(test_case)
     if _MISBEHAVE_WORDS_RE.search(text):
         return True
     title = str(test_case.get("title") or "")
@@ -420,7 +487,7 @@ def _scenario_reason(test_case: Dict[str, Any], expected_codes: List[int]) -> Op
     first ("Client timeout simulation" is a timeout case)."""
     if test_case.get("rule"):
         return None
-    card_text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
+    card_text = _card_text(test_case)
     load_words = [m.group(0).lower() for m in _ALWAYS_LOAD_WORDS_RE.finditer(card_text)]
     if load_words:
         # "Retry after simulated 5xx": a retry of a forced server error needs
@@ -533,8 +600,18 @@ def client_changed_url_reason(url: str, sent_url: str, expects_success: bool = F
 encoding_fixed_reason = client_changed_url_reason
 
 
+# Round 12: "rate\u2011limit" (a Unicode hyphen) is "rate-limit" on a card too.
+_CARD_DASHES_RE = re.compile("[\u2010-\u2015\u2212]")
+_CARD_NBSP_RE = re.compile("[\u00a0\u202f\u2007]")
+
+
+def normalize_card_text(text: Any) -> str:
+    return _CARD_NBSP_RE.sub(" ", _CARD_DASHES_RE.sub("-", str(text)))
+
+
 def _card_text(test_case: Dict[str, Any]) -> str:
-    return f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
+    return normalize_card_text(
+        f"{test_case.get('title') or ''} {test_case.get('description') or ''}")
 
 
 def _expects_success(codes: Optional[List[Any]]) -> bool:
@@ -575,7 +652,7 @@ def own_credential_variation(test_case: Dict[str, Any]) -> bool:
     different test."""
     if test_case.get("category") not in ("negative", "edge") or _is_login_test(test_case):
         return False
-    text = f"{test_case.get('title') or ''} {test_case.get('description') or ''}".lower()
+    text = _card_text(test_case).lower()
     if not any(word in text for word in _LOGIN_TEST_WORDS):
         # "Null firstname" with a placeholder cookie: about the body, so the
         # user's real login is sent and the card runs.
@@ -746,6 +823,36 @@ def unchosen_write_reason(method: str) -> str:
     return f"Not sent: Apitrek doesn't send a {method} you didn't choose."
 
 
+# Round 12 (safety): a write method the user DID choose is sent only after
+# one confirm too. The routes ask for it (``confirm_writes``); the browser
+# marks a confirmed card ``write_confirmed`` and a declined one
+# ``write_declined``.
+WRITE_NOT_CONFIRMED_REASON = "Not sent: a write request is sent only after you confirm it."
+WRITE_DECLINED_REASON = "Not sent: you chose not to send write requests."
+
+
+def unconfirmed_write_reason(sent_method: Any, test_case: Dict[str, Any]) -> Optional[str]:
+    """Why a write the user chose isn't sent without a confirm, or None."""
+    if str(sent_method or "GET").upper() not in WRITE_METHODS:
+        return None
+    if test_case.get("write_declined"):
+        return WRITE_DECLINED_REASON
+    if test_case.get("write_confirmed"):
+        return None
+    return WRITE_NOT_CONFIRMED_REASON
+
+
+def card_write_method(test_case: Dict[str, Any], chosen_method: Any) -> Optional[str]:
+    """The write method this card sends (chosen or not), or None. A skipped
+    card sends nothing."""
+    if test_case.get("skip"):
+        return None
+    request = test_case.get("request")
+    sent = (request.get("method") if isinstance(request, dict) else None) or chosen_method
+    sent = str(sent or "GET").upper()
+    return sent if sent in WRITE_METHODS else None
+
+
 def _get_expected_status(test_case: Dict[str, Any]) -> Any:
     """Pull the expected status code from either supported shape."""
     if test_case.get("expected_status") is not None:
@@ -896,6 +1003,11 @@ def _guard_reason(rule: str, result: Tuple[bool, str, bool], args: tuple) -> Opt
     ok, detail, verifiable = result
     if not verifiable:
         return None
+    if _STATUS_LINE_RE.match(detail):
+        # Round 12: "for valid integer userId" described the normal run; its
+        # words were not part of the check.
+        codes = (status_code_rule(rule) or {}).get("codes") or []
+        rule = without_normal_run_clause(rule, codes, args[1], args[4])
     if ok:
         # G1: a number or type word that no change of it can make fail did nothing.
         pending = [(w, m) for w, m in guard_mutations(rule) if not _named_in_line(w, detail)]
@@ -1095,9 +1207,10 @@ def _check_whole_part(
         # matching ETag" on the normal run.
         codes = negated_status_codes(rule) or (status_code_rule(rule) or {}).get("codes") or []
         scope = status_scope_reason(rule, names, codes, assertion_card, request_method,
-                                    request_url)
+                                    request_url, actual_status=status_code)
         if scope is not None:
             return False, scope, False
+        rule = without_normal_run_clause(rule, codes, status_code, request_url)
     leftover = leftover_text(rule, names, checked)
     if leftover is not None:
         # "once threshold exceeded": what's left is a condition, not a
@@ -1553,6 +1666,30 @@ def _check_rule_part(
             return result
         return _check_field(False, None, redact=True)
 
+    # Round 12: unquoted "headers" when the body has a "headers" object too.
+    if about_headers and len(segments) == 1 and expected_value is None \
+            and contains_value is None and number is None and count is None:
+        echoed = body_headers_field(response_data)
+        reading = headers_reading(rule) if echoed is not None else None
+        if reading is not None:
+            field_name, fields = echoed
+            in_body = any(str(k).lower() == str(target).lower() for k in fields)
+            where = f"the '{field_name}' field in the body"
+            if wants_absent:
+                body_result = (not in_body, f"header '{target}' "
+                               f"{'present in ' + where + ', expected absent' if in_body else 'absent from ' + where}")
+            else:
+                body_result = (in_body, f"header '{target}' "
+                               f"{'present in' if in_body else 'MISSING from'} {where}")
+            if reading == "body":
+                return body_result[0], body_result[1], True
+            http = _check_header(target)
+            if http is None or http[0] != body_result[0]:
+                return False, HEADERS_AMBIGUOUS_REASON, False
+            state = "present in" if in_body else ("absent from" if wants_absent else "MISSING from")
+            tail = ", expected absent" if wants_absent and in_body else ""
+            return http[0], f"header '{target}' {state} both {where} and the reply headers{tail}", True
+
     # Header-targeted rules: check the response headers, not the body.
     if about_headers:
         result = _check_header(target)
@@ -1561,13 +1698,16 @@ def _check_rule_part(
 
     # "Must not expose a 'password' field": the key must be absent at any
     # depth, not only at the top level. The path is shown, never the value.
+    # Round 12: names match loosely ("Password" is 'password').
     if wants_absent and len(segments) == 1 and "[" not in unwrapped:
-        path = find_key_path(response_data, unwrapped)
-        if path is None:
-            return True, f"field '{target}' absent", True
-        if path == unwrapped:
-            return False, f"field '{target}' is present but must not be", True
-        return False, f"field '{target}' is present at {path} but must not be", True
+        return loose_absence_result(target, unwrapped, find_key_loose(response_data, unwrapped))
+    if wants_absent and "[" not in unwrapped:
+        # "user.password must not be present": the last part, loosely.
+        parent_path = ".".join(segments[:-1])
+        found, parent = resolve_field_path(response_data, parent_path)
+        if found and isinstance(parent, dict):
+            return loose_absence_result(target, unwrapped,
+                                        find_child_loose(parent, segments[-1]), parent_path)
 
     # Field rules: dotted paths resolve through nested objects/lists.
     found, value = resolve_field_path(response_data, target)
@@ -1654,13 +1794,22 @@ def _check_path_only(data: Any, path_rule: Dict[str, str]) -> Tuple[bool, str, b
         state = "absent" if mode == "absent" else "present"
         return True, f"all {len(items)} items: field '{path}' {state}", True
     if mode == "absent":
+        # Round 12: names match loosely ("PASSWORD" is 'password').
         if "." not in path:
-            where = find_key_path(data, path)
-        else:
-            where = path if resolve_field_path(data, path)[0] else None
-        if where is None:
+            hit = find_key_loose(data, path)
+            if hit is not None and hit[0] == "exact":
+                return False, f"field '{path}' is present at {hit[1]} but must not be", True
+            return loose_absence_result(path, path, hit)
+        parent_path, last = path.rsplit(".", 1)
+        found, parent = resolve_field_path(data, parent_path)
+        if not (found and isinstance(parent, dict)):
+            if resolve_field_path(data, path)[0]:
+                return False, f"field '{path}' is present at {path} but must not be", True
             return True, f"field '{path}' absent", True
-        return False, f"field '{path}' is present at {where} but must not be", True
+        hit = find_child_loose(parent, last)
+        if hit is not None and hit[0] == "exact":
+            return False, f"field '{path}' is present at {path} but must not be", True
+        return loose_absence_result(path, path, hit, parent_path)
     found, _value = resolve_field_path(data, path)
     if found:
         return True, f"field '{path}' present", True
@@ -1933,6 +2082,8 @@ _LOGIN_TEST_WORDS = (
     "auth", "login", "logged", "token", "cookie", "session", "credential",
     "jwt", "bearer", "api key", "apikey", "unauthorized", "forbidden",
     "expired", "signature",
+    # Round 12: the API-key header names, like Authorization and Cookie.
+    "api-key", "api_key", "api-token", "api_token",
 )
 
 
@@ -1954,9 +2105,7 @@ def _is_login_test(test_case: Dict[str, Any]) -> bool:
     codes = _normalize_expected_status(_get_expected_status(test_case)) or []
     if not {401, 403} & set(codes):
         return False
-    text = (
-        f"{test_case.get('title') or ''} {test_case.get('description') or ''}"
-    ).lower()
+    text = _card_text(test_case).lower()
     return any(word in text for word in _LOGIN_TEST_WORDS)
 
 
@@ -2143,12 +2292,16 @@ def execute_test_case(
     headers: Optional[Dict[str, Any]] = None,
     body: Optional[Dict[str, Any]] = None,
     sample_etag: Optional[str] = None,
+    confirm_writes: bool = False,
 ) -> Dict[str, Any]:
     """
     Execute a single test case against the live API.
 
     ``sample_etag`` is the ETag of the auto-fetched sample response, when it
     had one: a 304 test is judged only when it sends that real ETag.
+
+    ``confirm_writes`` (the routes): a POST, PUT, PATCH or DELETE is sent
+    only when the card is ``write_confirmed``, even when the user chose it.
 
     Returns a structured result dict; never raises. Each result carries an
     ``outcome`` (passed / failed / needs_review / not_run / skipped) alongside
@@ -2193,10 +2346,17 @@ def execute_test_case(
          test_credentials) = _build_request(
             test_case, endpoint, method, headers, body
         )
+        if req_method in WRITE_METHODS and test_case.get("write_declined"):
+            raise _UnchosenWriteError(WRITE_DECLINED_REASON)
         unchosen = unchosen_write_method(req_method, method, test_case)
         if unchosen:
             # Never a DELETE (or POST/PUT/PATCH) the user didn't choose.
             raise _UnchosenWriteError(unchosen_write_reason(unchosen))
+        if confirm_writes:
+            # Nor one the user chose but didn't confirm.
+            unconfirmed = unconfirmed_write_reason(req_method, test_case)
+            if unconfirmed:
+                raise _UnchosenWriteError(unconfirmed)
         # The URL the HTTP client really puts on the wire (it re-quotes a
         # broken "%ZZ" as "%25ZZ"): shown as sent, and used by the rules.
         sent_url = prepared_url(req_method, url)
@@ -2292,16 +2452,20 @@ def execute_test_case(
             if status_only_rule(rule):
                 status_lines.append(assertion_results[-1])
 
-        if unjudged_reason is None and status_entry is not None and status_entry["passed"] \
-                and content_card_2xx(test_case):
+        only_reason = status_only_reason(test_case) if unjudged_reason is None else None
+        if only_reason and status_entry is not None and status_entry["passed"]:
             # Only the status was judged: a status-only PASS says nothing
-            # about the reply content this card is about. A failed status
-            # stays failed.
+            # about the reply content (round 11) or the sensitive data or
+            # access (round 12) this card is about. A failed status stays
+            # failed; a status rule line is still only the status.
             others = [a for a in assertion_results
-                      if a.get("kind") != "info" and a is not status_entry]
-            if all(a.get("verifiable") is False for a in others):
-                status_entry["verifiable"] = False
-                status_entry["detail"] = f"{status_entry['detail']} · {STATUS_ONLY_CONTENT_REASON}"
+                      if a.get("kind") != "info" and not any(a is line for line in status_lines)]
+            statuses_passed = all(line["passed"] for line in status_lines
+                                  if line.get("verifiable", True))
+            if statuses_passed and all(a.get("verifiable") is False for a in others):
+                for line in status_lines:
+                    line["verifiable"] = False
+                status_entry["detail"] = f"{status_entry['detail']} · {only_reason}"
 
         # Cases from the assertions list carry their own free-text rule
         if test_case.get("rule"):
@@ -2403,6 +2567,7 @@ def execute_test_suite(
     headers: Optional[Dict[str, Any]] = None,
     body: Optional[Dict[str, Any]] = None,
     sample_etag: Optional[str] = None,
+    confirm_writes: bool = False,
 ) -> Dict[str, Any]:
     """Execute a list of test cases sequentially.
 
@@ -2412,7 +2577,7 @@ def execute_test_suite(
     """
     results = [
         execute_test_case(tc, endpoint, method, headers=headers, body=body,
-                          sample_etag=sample_etag)
+                          sample_etag=sample_etag, confirm_writes=confirm_writes)
         for tc in test_cases
     ]
     passed = sum(1 for r in results if r["outcome"] == "passed")

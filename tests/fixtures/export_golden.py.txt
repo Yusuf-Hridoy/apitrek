@@ -107,6 +107,15 @@ def _status_in(status, codes):
     return False
 
 
+def _body_headers(data):
+    """The body's top-level "headers" (or "header") object, or None."""
+    if isinstance(data, dict):
+        for name in ("headers", "header"):
+            if isinstance(data.get(name), dict):
+                return data[name]
+    return None
+
+
 def _header(response, name):
     for key, value in response.headers.items():
         if str(key).lower() == str(name).lower():
@@ -121,6 +130,56 @@ def _has_key(data, key):
     if isinstance(data, list):
         return any(_has_key(v, key) for v in data)
     return False
+
+
+def _loose_name(name):
+    return re.sub(r"[\s_-]", "", str(name)).lower()
+
+
+def _key_words(name):
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(name))
+    spaced = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", spaced)
+    return [w.lower() for w in re.split(r"[\s_.-]+", spaced) if w]
+
+
+def _holds_words(name, words):
+    have, want = _key_words(name), "".join(words)
+    return bool(want) and any("".join(have[i:j]) == want
+                              for i in range(len(have)) for j in range(i + 1, len(have) + 1))
+
+
+def _absent_hit(data, key, deep=True):
+    """How an absence rule's key is in the reply, as the app reads it:
+    ("exact" | "loose" | "part", name), or None. Letter case, "_", "-" and
+    spaces are ignored; a longer name holding it as a word part is "part"."""
+    if (_has_key(data, key) if deep else isinstance(data, dict) and key in data):
+        return "exact", key
+    want, words, found = _loose_name(key), _key_words(key), {}
+
+    def walk(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if "loose" not in found and _loose_name(k) == want:
+                    found["loose"] = str(k)
+                elif "part" not in found and _holds_words(k, words):
+                    found["part"] = str(k)
+                if deep:
+                    walk(v)
+        elif isinstance(node, list) and deep:
+            for v in node:
+                walk(v)
+    walk(data)
+    if "loose" in found:
+        return "loose", found["loose"]
+    if "part" in found:
+        return "part", found["part"]
+    return None
+
+
+def _assert_absent(hit, key):
+    if hit and hit[0] == "part":
+        pytest.skip("a similar field '" + hit[1] + "' is present; check if it is the same thing")
+    assert not hit, "field '" + key + "' is present but must not be"
 
 
 def _find_list(data, path):

@@ -334,6 +334,19 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        // Round 12: getting a sample with a write method sends a real write.
+        // Ask first; if declined, Generate goes on without a sample.
+        let sendSample = autoFetch;
+        let writeConfirmed = false;
+        if (autoFetch && WRITE_METHODS.includes(method.toUpperCase())) {
+            setLoading(false);
+            writeConfirmed = await askToSend('sampleConfirmPanel', submitBtn,
+                window.ApitrekFormat.sampleConfirmText(
+                    method.toUpperCase(), window.ApitrekFormat.hostOf(endpoint)));
+            sendSample = writeConfirmed;
+            setLoading(true);
+        }
+
         let sampleResponse = null;
         if (sampleRaw && !autoFetch) {
             let jsonText = sampleRaw;
@@ -372,8 +385,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 body: JSON.stringify({
                     endpoint,
                     method,
-                    auto_fetch: autoFetch,
-                    stability_check: stabilityCheckbox && !stabilityCheckbox.disabled
+                    auto_fetch: sendSample,
+                    write_confirmed: writeConfirmed,
+                    stability_check: sendSample && stabilityCheckbox && !stabilityCheckbox.disabled
                         ? stabilityCheckbox.checked
                         : false,
                     headers,
@@ -988,19 +1002,16 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
-    // A card may send a write method the user didn't choose ("DELETE to a
-    // read-only endpoint" on a GET run). It is sent only after the user
-    // confirms; the server refuses it otherwise.
-    const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
+    // Round 12: any card that sends POST, PUT, PATCH or DELETE (the method
+    // the user chose, or another one the card picked) is sent only after one
+    // confirm; the server refuses it otherwise.
+    const WRITE_METHODS = window.ApitrekFormat.WRITE_METHODS;
 
-    function unchosenWriteMethod(entry) {
-        const chosen = (document.getElementById('method').value || 'GET').toUpperCase();
-        const req = entry.data.request || {};
-        const sent = String(req.method || chosen).toUpperCase();
-        return WRITE_METHODS.includes(sent) && sent !== chosen ? sent : null;
+    function writeMethodOf(entry) {
+        return window.ApitrekFormat.writeMethodOf(entry.data, document.getElementById('method').value);
     }
 
-    function notSentWriteResult(entry, method) {
+    function notSentWriteResult(entry) {
         return {
             decided_in_browser: true,
             passed: false,
@@ -1009,25 +1020,19 @@ document.addEventListener('DOMContentLoaded', () => {
             actual_status: null,
             assertion_results: [],
             actual_response_preview: '',
-            error_message: `Not sent: Apitrek doesn't send a ${method} you didn't choose.`,
+            error_message: window.ApitrekFormat.WRITE_DECLINED_REASON,
         };
     }
 
-    // "3 tests send DELETE or PUT to your API. Send them?" Resolves true to
-    // send them, false to leave them not run.
-    function confirmWrites(entries, beforeEl) {
+    // One Send / Don't send question above ``beforeEl``. Resolves true to
+    // send, false otherwise.
+    function askToSend(slotId, beforeEl, text) {
         return new Promise((resolve) => {
-            const slot = confirmSlot('writeConfirmPanel', beforeEl);
+            const slot = confirmSlot(slotId, beforeEl);
             beforeEl.before(slot);
-            const methods = [...new Set(entries.map(unchosenWriteMethod))];
-            const joined = methods.length > 1
-                ? `${methods.slice(0, -1).join(', ')} or ${methods[methods.length - 1]}`
-                : methods[0];
             const msg = document.createElement('p');
             msg.className = 'scan-confirm-msg';
-            msg.textContent = entries.length === 1
-                ? `1 test sends ${joined} to your API. Send it?`
-                : `${entries.length} tests send ${joined} to your API. Send them?`;
+            msg.textContent = text;
             const done = (send) => {
                 slot.classList.add('hidden');
                 resolve(send);
@@ -1046,6 +1051,15 @@ document.addEventListener('DOMContentLoaded', () => {
             slot.append(msg, sendBtn, skipBtn);
             slot.classList.remove('hidden');
         });
+    }
+
+    // "3 tests send POST or DELETE to api.x.io. On a real API that can
+    // create or change data. Send them?"
+    function confirmWrites(entries, beforeEl) {
+        const host = window.ApitrekFormat.hostOf(document.getElementById('endpoint').value.trim());
+        const text = window.ApitrekFormat.writesConfirmText(
+            entries.length, entries.map(writeMethodOf), host);
+        return askToSend('writeConfirmPanel', beforeEl, text);
     }
 
     async function executeOne(entry, writeConfirmed = false) {
@@ -1083,9 +1097,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function runSingleTest(entry) {
         hideError();
-        const write = entry.data.skip ? null : unchosenWriteMethod(entry);
+        const write = writeMethodOf(entry);
         if (write && !(await confirmWrites([entry], entry.el))) {
-            applyExecutionResult(entry, notSentWriteResult(entry, write));
+            applyExecutionResult(entry, notSentWriteResult(entry));
             refreshFunctionalScorecard();
             return;
         }
@@ -1158,8 +1172,8 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         hideError();
-        // Ask once before any write method the user didn't choose is sent.
-        const writes = caseCards.filter((e) => !e.data.skip && unchosenWriteMethod(e));
+        // Ask once before any write request is sent.
+        const writes = caseCards.filter((e) => writeMethodOf(e));
         const sendWrites = writes.length ? await confirmWrites(writes, runAllBtn) : false;
         executionSummary.classList.add('hidden');
         executionProgress.classList.remove('hidden');
@@ -1174,12 +1188,12 @@ document.addEventListener('DOMContentLoaded', () => {
             executionProgressText.textContent = `Running test ${i + 1} of ${total}...`;
             executionProgressFill.style.width = `${(i / total) * 100}%`;
             try {
-                const write = entry.data.skip ? null : unchosenWriteMethod(entry);
+                const write = writeMethodOf(entry);
                 let result;
                 if (entry.data.skip) {
                     result = skippedResult(entry);
                 } else if (write && !sendWrites) {
-                    result = notSentWriteResult(entry, write);
+                    result = notSentWriteResult(entry);
                 } else {
                     result = await executeOne(entry, Boolean(write));
                 }
@@ -2407,7 +2421,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 loadSession(s.id, s.mode);
             });
             const rerunEl = item.querySelector('[data-action="rerun"]');
-            if (rerunEl) rerunEl.addEventListener('click', () => rerunSession(s.id));
+            if (rerunEl) rerunEl.addEventListener('click', () => rerunSession(s.id, item));
             item.querySelector('[data-action="delete"]').addEventListener('click', () => deleteSession(s.id));
             historyList.appendChild(item);
         });
@@ -2618,10 +2632,20 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    async function rerunSession(id) {
+    // Round 12: a session with write cards answers 409 and sends nothing;
+    // ask once, then rerun with the answer.
+    async function rerunSession(id, itemEl, writeConfirmed) {
         try {
-            const res = await fetch(`/api/history/sessions/${id}/rerun`, { method: 'POST' });
+            const query = writeConfirmed === undefined ? '' : `?write_confirmed=${writeConfirmed}`;
+            const res = await fetch(`/api/history/sessions/${id}/rerun${query}`, { method: 'POST' });
             const data = await res.json().catch(() => ({}));
+            if (res.status === 409 && data.write_confirm && writeConfirmed === undefined) {
+                const ask = data.write_confirm;
+                const send = await askToSend(`rerunConfirmPanel-${id}`, itemEl,
+                    window.ApitrekFormat.writesConfirmText(ask.count, ask.methods, ask.host));
+                await rerunSession(id, itemEl, send);
+                return;
+            }
             if (!res.ok) {
                 showToast(data.detail || 'Rerun failed.', 'error');
                 return;

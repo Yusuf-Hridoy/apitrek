@@ -9,13 +9,14 @@ delete another visitor's sessions.
 import logging
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Literal
+from typing import Any, Dict, List, Literal, Optional
+from urllib.parse import urlsplit
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from core.database import (
@@ -24,7 +25,7 @@ from core.database import (
     get_session,
     save_execution_results,
 )
-from core.test_executor import execute_test_suite
+from core.test_executor import card_write_method, execute_test_suite
 from web.client_id import browser_id, ensure_browser_id
 from web.routes.execute import _build_summary
 
@@ -92,8 +93,14 @@ def _rebuild_executor_cases(session: Dict[str, Any]) -> list:
 
 
 @router.post("/history/sessions/{session_id}/rerun")
-def rerun_session(session_id: int, request: Request) -> Dict[str, Any]:
-    """Re-execute a stored session's test cases against the live API."""
+def rerun_session(session_id: int, request: Request,
+                  write_confirmed: Optional[bool] = None) -> Any:
+    """Re-execute a stored session's test cases against the live API.
+
+    Cards that send POST, PUT, PATCH or DELETE need the user's answer first:
+    without ``write_confirmed`` nothing is sent and a 409 says how many
+    there are, so the browser can ask once. ``false`` leaves them not run.
+    """
     session = _owned_session(session_id, request)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found.")
@@ -102,12 +109,25 @@ def rerun_session(session_id: int, request: Request) -> Dict[str, Any]:
     if not cases:
         raise HTTPException(status_code=422, detail="Session has no stored test cases.")
 
+    writes = [(case, card_write_method(case, session["method"])) for case in cases]
+    writes = [(case, m) for case, m in writes if m]
+    if writes and write_confirmed is None:
+        methods = list(dict.fromkeys(m for _case, m in writes))
+        return JSONResponse(status_code=409, content={
+            "detail": "This rerun sends write requests. Confirm first.",
+            "write_confirm": {"count": len(writes), "methods": methods,
+                              "host": urlsplit(session["endpoint"]).netloc},
+        })
+    for case, _method in writes:
+        case["write_confirmed" if write_confirmed else "write_declined"] = True
+
     results = execute_test_suite(
         cases,
         endpoint=session["endpoint"],
         method=session["method"],
         headers=session.get("headers"),
         body=session.get("body"),
+        confirm_writes=True,
     )
     history_saved = True
     try:

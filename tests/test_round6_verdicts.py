@@ -84,7 +84,10 @@ def test_made_up_token_card_is_needs_review_and_keeps_the_reply():
 
 def test_real_token_runs_normally():
     result, sent = run_card(BEARER_CARD, headers={"Authorization": "Bearer real-user-token"})
-    assert result["outcome"] == "passed"
+    # Round 12: a token title with only its status checked is Needs review;
+    # the request itself still runs with the real token.
+    assert result["outcome"] == "needs_review"
+    assert result["actual_status"] == 200
     assert sent.call_args.kwargs["headers"]["Authorization"] == "Bearer real-user-token"
 
 

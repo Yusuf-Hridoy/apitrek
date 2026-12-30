@@ -450,6 +450,91 @@ def find_key_path(data: Any, key: str) -> Optional[str]:
     return walk(data, "")
 
 
+# Round 12: an absence rule matches names loosely. "Must not expose a
+# 'password' field" isn't met by a reply with "Password": letter case, "_",
+# "-" and spaces are ignored. A name that holds the rule's name as a word
+# part ("accessToken" for 'token') may be the same thing.
+def loose_key_name(name: Any) -> str:
+    return re.sub(r"[\s_-]", "", str(name)).lower()
+
+
+def _key_words(name: Any) -> List[str]:
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(name))
+    spaced = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", spaced)
+    return [w.lower() for w in re.split(r"[\s_.-]+", spaced) if w]
+
+
+def _holds_words(name: Any, words: List[str]) -> bool:
+    """True when a run of the name's words spells ``words`` ("userAPI-KEY"
+    holds 'api_key' and 'APIKEY')."""
+    have, want = _key_words(name), "".join(words)
+    return bool(want) and any("".join(have[i:j]) == want
+                              for i in range(len(have)) for j in range(i + 1, len(have) + 1))
+
+
+def find_key_loose(data: Any, key: str) -> Optional[Tuple[str, str, str]]:
+    """The first key at any depth that is ``key`` loosely, as (kind, path,
+    name): kind "exact" (the same name), "loose" (the same name when letter
+    case, "_", "-" and spaces are ignored) or "part" (a longer name that
+    holds it as a word part). Exact beats loose beats part. None when
+    nothing matches."""
+    exact = find_key_path(data, key)
+    if exact is not None:
+        return "exact", exact, key
+    want = loose_key_name(key)
+    words = _key_words(key)
+    found: Dict[str, Tuple[str, str, str]] = {}
+
+    def walk(node: Any, path: str) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                here = f"{path}.{k}" if path else str(k)
+                if "loose" not in found and loose_key_name(k) == want:
+                    found["loose"] = ("loose", here, str(k))
+                elif "part" not in found and _holds_words(k, words):
+                    found["part"] = ("part", here, str(k))
+                walk(v, here)
+        elif isinstance(node, list):
+            for i, v in enumerate(node):
+                walk(v, f"{path}[{i}]")
+    walk(data, "")
+    return found.get("loose") or found.get("part")
+
+
+def find_child_loose(parent: Any, key: str) -> Optional[Tuple[str, str, str]]:
+    """``find_key_loose`` among the direct keys of ``parent`` only (the last
+    part of a dotted path); paths are the bare key names."""
+    if not isinstance(parent, dict):
+        return None
+    if key in parent:
+        return "exact", key, key
+    want, words = loose_key_name(key), _key_words(key)
+    loose = next((str(k) for k in parent if loose_key_name(k) == want), None)
+    if loose is not None:
+        return "loose", loose, loose
+    part = next((str(k) for k in parent if _holds_words(k, words)), None)
+    return ("part", part, part) if part is not None else None
+
+
+def loose_absence_result(label: str, key: str, hit: Optional[Tuple[str, str, str]],
+                         where: str = "") -> Tuple[bool, str, bool]:
+    """The verdict of an absence rule for ``key`` (shown as ``label``) given
+    ``find_key_loose``. ``where`` prefixes a nested path."""
+    if hit is None:
+        return True, f"field '{label}' absent", True
+    kind, path, name = hit
+    path = f"{where}.{path}" if where else path
+    if kind == "exact":
+        if path == key:
+            return False, f"field '{label}' is present but must not be", True
+        return False, f"field '{label}' is present at {path} but must not be", True
+    if kind == "loose":
+        at = "" if path == name else f" at {path}"
+        return False, (f"a field called '{name}' is present{at} (it matches '{key}' "
+                       f"when letter case and _ are ignored)"), True
+    return False, f"a similar field '{name}' is present; check if it is the same thing", False
+
+
 # "must not be empty", "non-empty", "must have a value", "cannot be blank".
 _NON_EMPTY_RE = re.compile(
     r"\bnon[- ]?(?:empty|blank)\b|"
@@ -961,6 +1046,41 @@ def header_like_body_field(rule: str, target: Any, body: Any = None) -> bool:
     return not _HEADER_WORD_RE.search(rest)
 
 
+# Round 12: "headers must contain 'Host'" when the body has a top-level
+# "headers" (or "header") object, as httpbin's does. "response/HTTP/reply
+# headers" means the HTTP headers; "headers object/field/key" (or a "key"
+# anywhere) means the body field; plain "headers" may mean either, so both
+# are checked.
+HEADERS_AMBIGUOUS_REASON = (
+    "'headers' could mean the reply's HTTP headers or the 'headers' field in the body, "
+    "and they differ."
+)
+_HTTP_HEADERS_WORD_RE = re.compile(r"\b(?:response|http|reply)\s+headers?\b", re.IGNORECASE)
+_UNQUOTED_HEADERS_RE = re.compile(r"(?<!['\"`])\bheaders\b(?!['\"`])", re.IGNORECASE)
+_HEADERS_BODY_WORD_RE = re.compile(
+    r"\bheaders?\s+(?:objects?|fields?|keys?|dict\w*|maps?|propert(?:y|ies))\b|\bkeys?\b",
+    re.IGNORECASE)
+
+
+def body_headers_field(body: Any) -> Optional[Tuple[str, Dict[str, Any]]]:
+    """The body's top-level "headers" (or "header") object, as (name, object)."""
+    if not isinstance(body, dict):
+        return None
+    for name in ("headers", "header"):
+        if isinstance(body.get(name), dict):
+            return name, body[name]
+    return None
+
+
+def headers_reading(rule: str) -> Optional[str]:
+    """How an unquoted "headers" in a header rule reads when the body has a
+    "headers" field: "body", "both", or None (the HTTP headers)."""
+    text = str(rule)
+    if _HTTP_HEADERS_WORD_RE.search(text) or not _UNQUOTED_HEADERS_RE.search(text):
+        return None
+    return "body" if _HEADERS_BODY_WORD_RE.search(text) else "both"
+
+
 def _walk(data: Any, dotted: str) -> Tuple[bool, Any]:
     current = data
     for segment in str(dotted).split("."):
@@ -1272,9 +1392,58 @@ def without_sent_valid_value(rule: str, request_url: Optional[str]) -> str:
     return str(rule)[:match.start()] + str(rule)[match.end():]
 
 
+# Round 12: "… must return 200 for an existing numeric ID", "… for valid
+# integer userId", "… for existing resources" describe the normal run: on a
+# 2xx expectation it is judged against the baseline when that got 2xx.
+_NORMAL_RUN_CLAUSE_RE = re.compile(
+    r"\s+for\s+(?:an?\s+|any\s+|the\s+)?(?:existing|valid|known)\b"
+    r"(?:\s+(?!(?:must|should|shall|will|returns?|responds?|gives?|is|are)\b)[\w'\"/-]+)*",
+    re.IGNORECASE,
+)
+
+
+_CLAUSE_RANGE_RE = re.compile(
+    r"\b(?:within|range|between|from|up\s+to|all|every|each)\b|\d", re.IGNORECASE)
+
+
+# A parameter name in the clause ("valid integer userId"): the clause is the
+# normal run only when that parameter was sent (round 11).
+_CLAUSE_PARAM_RE = re.compile(r"\b(?:[a-z]+[A-Z]\w*|[A-Za-z]+_\w+)\b")
+
+
+def _clause_kept(clause: str, request_url: Optional[str]) -> bool:
+    if _CLAUSE_RANGE_RE.search(clause):
+        return True
+    names = _CLAUSE_PARAM_RE.findall(clause)
+    if not names:
+        return False
+    sent = dict(parse_qsl(urlsplit(str(request_url or "")).query, keep_blank_values=True))
+    return any(not str(sent.get(name, "")).strip() for name in names)
+
+
+def without_normal_run_clause(rule: str, codes: List[Any], actual_status: Any,
+                              request_url: Optional[str] = None) -> str:
+    """The rule without "for (a/an/any) existing / valid / known …" when it
+    expects only 2xx and the baseline got 2xx, else unchanged."""
+    if actual_status is None or not 200 <= int(actual_status) < 300 or not codes:
+        return str(rule)
+    if not all(not isinstance(c, str) and 200 <= int(c) < 300 or c == "2xx" for c in codes):
+        return str(rule)
+    # "for any existing ID within 1-10 range" asks for many requests, not one.
+    return _NORMAL_RUN_CLAUSE_RE.sub(
+        lambda m: m.group(0) if _clause_kept(m.group(0), request_url) else "", str(rule))
+
+
+def normal_run_clause(rule: str, codes: List[Any], request_url: Optional[str] = None) -> bool:
+    """True when the rule has that clause and expects only 2xx (the export
+    decides on the reply's status)."""
+    return without_normal_run_clause(rule, codes, 200, request_url) != str(rule)
+
+
 def status_scope_reason(rule: str, names: List[Any], codes: List[Any], assertion_card: bool,
                         request_method: Optional[str] = None,
-                        request_url: Optional[str] = None) -> Optional[str]:
+                        request_url: Optional[str] = None,
+                        actual_status: Any = None) -> Optional[str]:
     """Why a status check that ran doesn't answer the rule, or None.
 
     - The rule names another method ("POST must return 201" on a GET run).
@@ -1288,6 +1457,7 @@ def status_scope_reason(rule: str, names: List[Any], codes: List[Any], assertion
     if named and method not in named:
         return status_not_sent_reason(text, codes)
     text = without_sent_valid_value(text, request_url)
+    text = without_normal_run_clause(text, codes, actual_status, request_url)
     if not assertion_card or leftover_text(text, names, "status", strict=True) is None:
         return None
     if leftover_text(text, names, "status") is not None:

@@ -372,8 +372,10 @@ def test_the_template_set_has_no_write_cards_for_a_read(method):
 
 def test_run_all_asks_before_sending_writes():
     app_js = (PROJECT_ROOT / "web" / "static" / "app.js").read_text()
-    assert "function unchosenWriteMethod(entry)" in app_js
-    assert "Send them?" in app_js
+    format_js = (PROJECT_ROOT / "web" / "static" / "format.js").read_text()
+    # Round 12: one helper for every write method, chosen or not.
+    assert "function writeMethodOf(entry)" in app_js
+    assert "Send them?" in format_js
     assert "write_confirmed" in app_js
 
 

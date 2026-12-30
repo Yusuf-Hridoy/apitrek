@@ -22,6 +22,10 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.assertion_rules import (
+    HEADERS_AMBIGUOUS_REASON,
+    headers_reading,
+    normal_run_clause,
+    without_normal_run_clause,
     each_item_value,
     RANGE_REVERSED_REASON,
     EACH_CHECKED,
@@ -91,7 +95,7 @@ from core.assertion_rules import (
     unwrap_field_path,
     header_like_body_field,
 )
-from core.test_executor import STATUS_ONLY_CONTENT_REASON, content_card_2xx
+from core.test_executor import status_only_reason
 
 NOT_VERIFIABLE_REASON = "Rule not mechanically verifiable — manual review recommended"
 _TYPE_ORDER = ("string", "number", "integer", "boolean", "array", "object")
@@ -113,17 +117,20 @@ def _leftover_reason(leftover: str) -> str:
 
 def status_only_content_reason(case: Dict[str, Any], request_url: Optional[str] = None,
                                request_method: Optional[str] = None) -> Optional[str]:
-    """As in the app: a card about the reply's content, expecting 2xx,
-    whose rules are all skips (or that has none) can't pass on its status
-    alone, so the export skips it with the same reason."""
-    if not content_card_2xx(case):
+    """As in the app: a card about the reply's content (expecting 2xx), or
+    about sensitive data or access (any status), whose rules are all skips
+    or status checks (or that has none) can't pass on its status alone, so
+    the export skips it with the same reason."""
+    reason = status_only_reason(case)
+    if reason is None:
         return None
     expected = case.get("expected") or {}
     for rule in expected.get("validation_rules") or []:
-        if "skip" not in plan_rule(rule, assertion_card=False, request_url=request_url,
-                                   request_method=request_method):
+        plan = plan_rule(rule, assertion_card=False, request_url=request_url,
+                         request_method=request_method)
+        if "skip" not in plan and not status_only_plan(plan):
             return None
-    return STATUS_ONLY_CONTENT_REASON
+    return reason
 
 
 def status_only_plan(plan: Dict[str, Any]) -> bool:
@@ -176,6 +183,15 @@ def plan_rule(rule: Any, assertion_card: bool, request_url: Optional[str] = None
         reason = _guard_skip(rule, plan, assertion_card, request_url, reply, request_method)
         if reason is not None:
             return {"skip": reason}
+    elif reply is not None and str(plan.get("skip", "")).startswith("Not checked: "):
+        # Round 12: a partly checked rule keeps the app's "Checked: …" half.
+        from core.test_executor import _run_assertion_rule
+        _ok, detail, verifiable = _run_assertion_rule(
+            rule, reply.get("body"), reply.get("status", 200), reply.get("headers") or {},
+            assertion_card=assertion_card, request_url=request_url,
+            request_method=request_method)
+        if not verifiable and detail.startswith("Checked: ") and detail.endswith(plan["skip"]):
+            return {"skip": detail}
     if stability and stability.get("ran") and "parts" in plan:
         for part in plan["parts"]:
             spec = part.get("spec")
@@ -193,6 +209,9 @@ def _guard_skip(rule: Any, plan: Dict[str, Any], assertion_card: bool,
         return guard_reason(rule, reply.get("body"), reply.get("status", 200),
                             reply.get("headers") or {}, assertion_card, request_url,
                             request_method)
+    for part in plan["parts"]:
+        if part.get("unsent_reason"):
+            rule = without_normal_run_clause(normalize_rule(rule), part["codes"], 200, request_url)
     for word, mutated in guard_mutations(str(rule)):
         if all(_plan_rule(m, assertion_card, request_url, request_method) == plan
                for m in mutated):
@@ -265,8 +284,16 @@ def _plan_part(rule: str, assertion_card: bool, conditional: bool,
     if checked == "status":
         scope = status_scope_reason(rule, names, part["codes"], assertion_card, request_method,
                                     request_url)
+        if scope is not None and normal_run_clause(rule, part["codes"], request_url) and \
+                status_scope_reason(rule, names, part["codes"], assertion_card, request_method,
+                                    request_url, actual_status=200) is None:
+            # Round 12: "… for an existing ID" is the normal run when it got
+            # 2xx, as in the app; on any other reply it wasn't sent.
+            part["unsent_reason"] = scope
+            scope = None
         if scope is not None:
             return _skip(scope)
+        rule = without_normal_run_clause(rule, part["codes"], 200, request_url)
     leftover = leftover_text(rule, names, checked)
     if leftover is not None and _may_run_on_items(part) \
             and leftover_text(rule, names + [EACH_CHECKED], checked) is None:
@@ -319,8 +346,9 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
         if path_rule["mode"] == "absent":
             if "." not in path:
                 return {"kind": "absent_deep", "key": path, "target": path}
-            return {"kind": "field", "spec": _bare_spec(path, absent=True),
-                    "unwrapped": path, "path_only": True}
+            spec = _bare_spec(path, absent=True)
+            spec["loose_parent"], spec["loose_key"] = path.rsplit(".", 1)
+            return {"kind": "field", "spec": spec, "unwrapped": path, "path_only": True}
         optional = bare_path_reason(path) if path_rule["mode"] == "bare" else None
         return {"kind": "field", "spec": _bare_spec(path, optional=optional),
                 "unwrapped": path, "path_only": True}
@@ -449,9 +477,17 @@ def _plan_check(rule: str, assertion_card: bool, conditional: bool,
     if len(segments) > 1 and segments[0].lower() == "headers":
         return {"kind": "header_path", "spec": spec, "header": ".".join(segments[1:])}
     if "header" in lowered and not header_like_body_field(rule, target):
-        return {"kind": "header", "name": target, "spec": spec}
+        part = {"kind": "header", "name": target, "spec": spec}
+        reading = headers_reading(rule)
+        if reading and len(segments) == 1 and expected_value is None and contains_value is None \
+                and number is None and count is None:
+            # Round 12: decided on the reply, when its body has a "headers" object.
+            part["headers_reading"] = reading
+        return part
     if wants_absent and len(segments) == 1 and "[" not in unwrapped:
         return {"kind": "absent_deep", "key": unwrapped, "target": target}
+    if wants_absent and "[" not in unwrapped:
+        spec["loose_parent"], spec["loose_key"] = ".".join(segments[:-1]), segments[-1]
     return {"kind": "field", "spec": spec, "unwrapped": unwrapped}
 
 
@@ -547,6 +583,15 @@ def _status_in(status, codes):
     return False
 
 
+def _body_headers(data):
+    """The body's top-level "headers" (or "header") object, or None."""
+    if isinstance(data, dict):
+        for name in ("headers", "header"):
+            if isinstance(data.get(name), dict):
+                return data[name]
+    return None
+
+
 def _header(response, name):
     for key, value in response.headers.items():
         if str(key).lower() == str(name).lower():
@@ -561,6 +606,56 @@ def _has_key(data, key):
     if isinstance(data, list):
         return any(_has_key(v, key) for v in data)
     return False
+
+
+def _loose_name(name):
+    return re.sub(r"[\\s_-]", "", str(name)).lower()
+
+
+def _key_words(name):
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\\1 \\2", str(name))
+    spaced = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\\1 \\2", spaced)
+    return [w.lower() for w in re.split(r"[\\s_.-]+", spaced) if w]
+
+
+def _holds_words(name, words):
+    have, want = _key_words(name), "".join(words)
+    return bool(want) and any("".join(have[i:j]) == want
+                              for i in range(len(have)) for j in range(i + 1, len(have) + 1))
+
+
+def _absent_hit(data, key, deep=True):
+    """How an absence rule's key is in the reply, as the app reads it:
+    ("exact" | "loose" | "part", name), or None. Letter case, "_", "-" and
+    spaces are ignored; a longer name holding it as a word part is "part"."""
+    if (_has_key(data, key) if deep else isinstance(data, dict) and key in data):
+        return "exact", key
+    want, words, found = _loose_name(key), _key_words(key), {}
+
+    def walk(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if "loose" not in found and _loose_name(k) == want:
+                    found["loose"] = str(k)
+                elif "part" not in found and _holds_words(k, words):
+                    found["part"] = str(k)
+                if deep:
+                    walk(v)
+        elif isinstance(node, list) and deep:
+            for v in node:
+                walk(v)
+    walk(data)
+    if "loose" in found:
+        return "loose", found["loose"]
+    if "part" in found:
+        return "part", found["part"]
+    return None
+
+
+def _assert_absent(hit, key):
+    if hit and hit[0] == "part":
+        pytest.skip("a similar field '" + hit[1] + "' is present; check if it is the same thing")
+    assert not hit, "field '" + key + "' is present but must not be"
 
 
 def _find_list(data, path):
@@ -834,7 +929,11 @@ def _py_part(part: Dict[str, Any], ind: str, sample: Any) -> List[str]:
         return []
     if kind == "status":
         cond = f"_status_in(response.status_code, {part['codes']!r})"
-        return [f"{ind}assert {'not ' if part['negated'] else ''}{cond}"]
+        out = []
+        if part.get("unsent_reason"):
+            out += [f"{ind}if not 200 <= response.status_code < 300:",
+                    _skip_line(ind + "    ", part["unsent_reason"])]
+        return out + [f"{ind}assert {'not ' if part['negated'] else ''}{cond}"]
     if kind == "key_set":
         # As the live _check_key_set: no field missing, none extra, the types.
         names = part["names"]
@@ -932,9 +1031,24 @@ def _py_part(part: Dict[str, Any], ind: str, sample: Any) -> List[str]:
                f"{ind}    present = _header(response, {name!r})[0]"]
         return out + [f"{ind}assert {'not ' if part['absent'] else ''}present"]
     if kind == "absent_deep":
-        return [f"{ind}assert not _has_key(data, {part['key']!r})"]
+        # Round 12: names match loosely, as in the app.
+        return [f"{ind}_assert_absent(_absent_hit(data, {part['key']!r}), {part['key']!r})"]
     if kind == "header":
-        return _header_body(part["name"], part["spec"], ind)
+        reading = part.get("headers_reading")
+        if not reading:
+            return _header_body(part["name"], part["spec"], ind)
+        name, absent = part["name"], part["spec"]["absent"]
+        out = [f"{ind}echoed = _body_headers(data)",
+               f"{ind}if echoed is not None:",
+               f"{ind}    in_body = any(str(k).lower() == {name.lower()!r} for k in echoed)",
+               f"{ind}    body_ok = {'not ' if absent else ''}in_body"]
+        if reading == "both":
+            out += [f"{ind}    http_ok = {'not ' if absent else ''}_header(response, {name!r})[0]",
+                    f"{ind}    if http_ok != body_ok:",
+                    _skip_line(ind + "        ", HEADERS_AMBIGUOUS_REASON)]
+        out += [f"{ind}    assert body_ok, {('header ' + repr(name) + ' check failed')!r}",
+                f"{ind}else:"]
+        return out + (_header_body(name, part["spec"], ind + "    ") or [f"{ind}    pass"])
     if kind == "header_path":
         spec = part["spec"]
         out = [f"{ind}found, value = _get(data, {spec['target']!r})",
@@ -985,6 +1099,16 @@ def _py_part(part: Dict[str, Any], ind: str, sample: Any) -> List[str]:
         single = ind + "    "
         if part.get("not_list_skip"):
             out.append(_skip_line(single, part["not_list_skip"]))
+    if spec.get("loose_key"):
+        # Round 12: "user.password must not be present": the last part,
+        # loosely, when its parent is an object (as in the app).
+        return out + [f"{single}found, parent = _get(data, {spec['loose_parent']!r})",
+                      f"{single}if found and isinstance(parent, dict):",
+                      f"{single}    _assert_absent(_absent_hit(parent, {spec['loose_key']!r}, "
+                      f"deep=False), {spec['loose_key']!r})",
+                      f"{single}else:",
+                      f"{single}    found, value = _get(data, {target!r})"] + \
+            _field_body(spec, "found", "value", single + "    ")
     simple = isinstance(sample, dict) and "." not in target and target in sample
     if simple:
         # Readable form for a top-level key: data["id"].
@@ -1022,6 +1146,7 @@ def pytest_lines(plan: Dict[str, Any], sample: Any = None, indent: str = "    ")
 # Runs a plan in the Postman sandbox: the same reading as the pytest lines,
 # as one evaluator. "fail"/"skip" carry a short reason; values are never shown.
 JS_EVALUATOR = r"""var apitrek = (function () {
+  var HEADERS_AMBIGUOUS = "'headers' could mean the reply's HTTP headers or the 'headers' field in the body, and they differ.";
   var WRAP = ["response", "resp", "res", "body", "json", "responsebody"];
   function walk(n, parts) {
     for (var i = 0; i < parts.length; i++) {
@@ -1062,6 +1187,41 @@ JS_EVALUATOR = r"""var apitrek = (function () {
     var found = [false, null];
     pm.response.headers.each(function (h) { if (!found[0] && String(h.key).toLowerCase() === String(name).toLowerCase()) { found = [true, String(h.value)]; } });
     return found;
+  }
+  function looseName(n) { return String(n).replace(/[\s_-]/g, "").toLowerCase(); }
+  function keyWords(n) {
+    return String(n).replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+      .split(/[\s_.-]+/).filter(function (w) { return w; }).map(function (w) { return w.toLowerCase(); });
+  }
+  function holdsWords(n, words) {
+    var have = keyWords(n), want = words.join("");
+    for (var i = 0; want && i < have.length; i++) {
+      for (var j = i + 1; j <= have.length; j++) {
+        if (have.slice(i, j).join("") === want) { return true; }
+      }
+    }
+    return false;
+  }
+  function absentHit(d, key, deep) {
+    var own = d && typeof d === "object" && !Array.isArray(d) && Object.prototype.hasOwnProperty.call(d, key);
+    if (deep ? hasKey(d, key) : own) { return ["exact", key]; }
+    var want = looseName(key), words = keyWords(key), found = {};
+    (function walk(n) {
+      if (Array.isArray(n)) { if (deep) { n.forEach(walk); } return; }
+      if (n && typeof n === "object") {
+        Object.keys(n).forEach(function (k) {
+          if (!found.loose && looseName(k) === want) { found.loose = k; }
+          else if (!found.part && holdsWords(k, words)) { found.part = k; }
+          if (deep) { walk(n[k]); }
+        });
+      }
+    })(d);
+    return found.loose ? ["loose", found.loose] : found.part ? ["part", found.part] : null;
+  }
+  function absentResult(h, key) {
+    if (!h) { return {}; }
+    if (h[0] === "part") { return {skip: "a similar field '" + h[1] + "' is present; check if it is the same thing"}; }
+    return {fail: "field '" + key + "' is present but must not be"};
   }
   function hasKey(o, k) {
     if (Array.isArray(o)) { return o.some(function (v) { return hasKey(v, k); }); }
@@ -1177,6 +1337,7 @@ JS_EVALUATOR = r"""var apitrek = (function () {
     switch (p.kind) {
       case "skip": return {skip: p.reason};
       case "status":
+        if (p.unsent_reason && !(pm.response.code >= 200 && pm.response.code < 300)) { return {skip: p.unsent_reason}; }
         r = statusIn(pm.response.code, p.codes);
         return (p.negated ? !r : r) ? {} : {fail: "unexpected HTTP " + pm.response.code};
       case "header_value":
@@ -1250,8 +1411,19 @@ JS_EVALUATOR = r"""var apitrek = (function () {
         r = get(d, "headers");
         var present = (r[0] && r[1] && typeof r[1] === "object" && !Array.isArray(r[1])) ? Object.keys(r[1]).some(function (k) { return k.toLowerCase() === p.name.toLowerCase(); }) : header(p.name)[0];
         return (p.absent ? !present : present) ? {} : {fail: "header '" + p.name + "' check failed"};
-      case "absent_deep": return hasKey(d, p.key) ? {fail: "field '" + p.key + "' is present but must not be"} : {};
-      case "header": return headerCheck(p.name, p.spec);
+      case "absent_deep": return absentResult(absentHit(d, p.key, true), p.key);
+      case "header":
+        var echoed = (d && typeof d === "object" && !Array.isArray(d)) ? [d.headers, d.header].filter(function (x) { return x && typeof x === "object" && !Array.isArray(x); })[0] : null;
+        if (p.headers_reading && echoed) {
+          var inBody = Object.keys(echoed).some(function (k) { return k.toLowerCase() === p.name.toLowerCase(); });
+          var bodyOk = p.spec.absent ? !inBody : inBody;
+          if (p.headers_reading === "both") {
+            var httpOk = p.spec.absent ? !header(p.name)[0] : header(p.name)[0];
+            if (httpOk !== bodyOk) { return {skip: HEADERS_AMBIGUOUS}; }
+          }
+          return bodyOk ? {} : {fail: "header '" + p.name + "' check failed"};
+        }
+        return headerCheck(p.name, p.spec);
       case "header_path":
         r = get(d, p.spec.target);
         return r[0] ? field(p.spec, true, r[1], p.spec.target) : headerCheck(p.header, p.spec);
@@ -1268,6 +1440,12 @@ JS_EVALUATOR = r"""var apitrek = (function () {
           var items = listItems(d, p.spec.target, p.unwrapped);
           if (items) { return eachRun(items, p.spec); }
           if (p.not_list_skip) { return {skip: p.not_list_skip}; }
+        }
+        if (p.spec.loose_key) {
+          var parent = get(d, p.spec.loose_parent);
+          if (parent[0] && parent[1] && typeof parent[1] === "object" && !Array.isArray(parent[1])) {
+            return absentResult(absentHit(parent[1], p.spec.loose_key, false), p.spec.loose_key);
+          }
         }
         return field(p.spec, r[0], r[1], p.spec.target);
     }

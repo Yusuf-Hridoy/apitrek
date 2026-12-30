@@ -19,7 +19,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import pytest
 
 from core import test_executor
-from core.test_executor import execute_test_case
+from core.test_executor import SECURITY_STATUS_ONLY_REASON, execute_test_case, status_only_reason
 from exports.postman_generator import generate_postman_collection
 from exports.python_test_generator import generate_pytest_script
 
@@ -46,6 +46,12 @@ def details(result):
     return " ".join(a.get("detail", "") for a in result["assertion_results"])
 
 
+def reason_for(title):
+    """Round 12: a security title gets the security reason, any other
+    content title the content reason."""
+    return status_only_reason({"title": title, "expected": {"status_code": 200}})
+
+
 @pytest.mark.parametrize("title", [
     "Backend leaks a stack trace in the body",
     "Service hands back an array where an object is expected",
@@ -55,7 +61,7 @@ def details(result):
 def test_status_only_reply_card_is_needs_review(title):
     result = run_card(title)
     assert result["outcome"] == "needs_review"
-    assert STATUS_ONLY in details(result)
+    assert reason_for(title) in details(result)
 
 
 @pytest.mark.parametrize("title,rule", [
@@ -81,7 +87,7 @@ def test_other_lines_all_needs_review_is_still_needs_review():
     result = run_card("Backend leaks a stack trace in the body",
                       rules=["'email' must be a valid string"])
     assert result["outcome"] == "needs_review"
-    assert STATUS_ONLY in details(result)
+    assert SECURITY_STATUS_ONLY_REASON in details(result)
 
 
 def test_not_2xx_runs_normally():
@@ -98,6 +104,13 @@ def test_a_failed_status_stays_failed():
     assert STATUS_ONLY not in details(result)
 
 
+def _exec_text(collection):
+    """The Postman scripts as written (a reason with quotes is escaped twice
+    in the collection JSON itself)."""
+    return "\n".join(line for item in json.loads(collection)["item"]
+                     for event in item.get("event", []) for line in event["script"]["exec"])
+
+
 def _export(cases):
     data = {"positive_test_cases": cases}
     script = generate_pytest_script("https://x.io/users/1", "GET", data)
@@ -112,8 +125,11 @@ def test_exports_skip_a_status_only_reply_card():
          "expected": {"status_code": 200,
                       "validation_rules": ["'id' must be present when the user is an admin"]}}])
     # Round 11: the status is checked first, then a skip with the reason.
-    assert script.count(f"pytest.skip({STATUS_ONLY!r})") == 2
-    assert collection.count(json.dumps(STATUS_ONLY)[1:-1]) == 2
+    # Round 12: "leaks a stack trace" is a security title, with its reason.
+    assert script.count(f"pytest.skip({STATUS_ONLY!r})") == 1
+    assert collection.count(json.dumps(STATUS_ONLY)[1:-1]) == 1
+    assert script.count(f"pytest.skip({SECURITY_STATUS_ONLY_REASON!r})") == 1
+    assert _exec_text(collection).count(json.dumps(SECURITY_STATUS_ONLY_REASON)[1:-1]) == 1
 
 
 def test_exports_run_the_other_cards():

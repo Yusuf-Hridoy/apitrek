@@ -7615,8 +7615,8 @@
     "status": 400,
     "headers": {},
     "body": {},
-    "expected": "pass",
-    "note": "round 10.1 #1: request-side card still runs"
+    "expected": "not_verifiable",
+    "note": "round 10.1 #1: request-side card still runs · round 12 #2: a token title on a 400 card, only its status checked: Needs review"
   },
   {
     "case": {
@@ -8174,5 +8174,901 @@
     },
     "expected": "not_verifiable",
     "note": "round 11 #4: the client changed the URL"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Password leak on bad ID",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 A: security title on a 200 card, status only"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Password leak on bad ID",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 A: security title on a 404 card, status only"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "PII exposure in error",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 A: security title on a 200 card, status only"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "PII exposure in error",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 A: security title on a 404 card, status only"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Stack trace not shown on bad ID",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 A: security title on a 200 card, status only"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Stack trace not shown on bad ID",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 A: security title on a 404 card, status only"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Password never sent back",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 B: missed wording on a 200 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Password never sent back",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 B: missed wording on a 404 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Salary is hidden",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 B: missed wording on a 200 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Salary is hidden",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 B: missed wording on a 404 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "SSNs check",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 B: missed wording on a 200 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "SSNs check",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 B: missed wording on a 404 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "JWT not in body",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 C: missed word on a 200 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "JWT not in body",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 C: missed word on a 404 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "CVV never returned",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 C: missed word on a 200 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "CVV never returned",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 C: missed word on a 404 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Date of birth hidden",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 C: missed word on a 200 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Date of birth hidden",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 C: missed word on a 404 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Privilege escalation check",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 C: missed word on a 200 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Privilege escalation check",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 C: missed word on a 404 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "IDOR on user record",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 C: missed word on a 200 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "IDOR on user record",
+      "expected": {
+        "status_code": 404
+      }
+    },
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #2 C: missed word on a 404 card"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Invalid token returns 401",
+      "expected": {
+        "status_code": 401
+      }
+    },
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "error": "unauthorized"
+    },
+    "expected": "pass",
+    "note": "round 12 #2: access refused on a 401 card keeps the status verdict"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Password is not returned",
+      "expected": {
+        "status_code": 200,
+        "validation_rules": [
+          "Must not expose a 'password' field"
+        ]
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "pass",
+    "note": "round 12 #2: a passing absence rule is a real check"
+  },
+  {
+    "rule": "Must not expose a 'password' field",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "Password": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 12 #3: absence names match loosely"
+  },
+  {
+    "rule": "Must not expose a 'password' field",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "PASSWORD": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 12 #3: absence names match loosely"
+  },
+  {
+    "rule": "Must not expose a 'API_KEY' field",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "api_key": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 12 #3: absence names match loosely"
+  },
+  {
+    "rule": "Must not expose a 'apiKey' field",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "api_key": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 12 #3: absence names match loosely"
+  },
+  {
+    "rule": "Must not expose a 'password' field",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "user": {
+        "id": 1,
+        "Password": "x"
+      }
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 12 #3: absence names match loosely"
+  },
+  {
+    "rule": "password_not_present",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "PASSWORD": "x"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 12 #3: absence names match loosely"
+  },
+  {
+    "rule": "user.password must not be present",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "user": {
+        "id": 1,
+        "Password": "x"
+      }
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 12 #3: absence names match loosely"
+  },
+  {
+    "rule": "Must not expose a 'token' field",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "accessToken": "x"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 12 #3: absence names match loosely"
+  },
+  {
+    "rule": "Must not expose a 'password' field",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "userPassword": "x"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 12 #3: absence names match loosely"
+  },
+  {
+    "rule": "Must not expose a 'password' field",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "a"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 12 #3: absence names match loosely"
+  },
+  {
+    "rule": "headers must contain 'Host'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Server": "gunicorn"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 12 #4: 'headers' with a body headers field (httpbin)",
+    "request_url": "https://httpbin.org/get"
+  },
+  {
+    "rule": "headers object must contain 'Host'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Server": "gunicorn"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 12 #4: 'headers' with a body headers field (httpbin)",
+    "request_url": "https://httpbin.org/get"
+  },
+  {
+    "rule": "headers must contain a 'Content-Type' key",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Server": "gunicorn"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "expected": "fail",
+    "is_assertion_card": true,
+    "note": "round 12 #4: 'headers' with a body headers field (httpbin)",
+    "request_url": "https://httpbin.org/get"
+  },
+  {
+    "rule": "headers must contain 'Content-Type'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Server": "gunicorn"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "expected": "not_verifiable",
+    "is_assertion_card": true,
+    "note": "round 12 #4: 'headers' with a body headers field (httpbin)",
+    "request_url": "https://httpbin.org/get"
+  },
+  {
+    "rule": "headers field must include 'Accept'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Server": "gunicorn"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 12 #4: 'headers' with a body headers field (httpbin)",
+    "request_url": "https://httpbin.org/get"
+  },
+  {
+    "rule": "response headers must contain 'Content-Type'",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "Server": "gunicorn"
+    },
+    "body": {
+      "args": {},
+      "headers": {
+        "Host": "httpbin.org",
+        "Accept": "*/*"
+      },
+      "origin": "1.2.3.4",
+      "url": "https://httpbin.org/get"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 12 #4: 'headers' with a body headers field (httpbin)",
+    "request_url": "https://httpbin.org/get"
+  },
+  {
+    "rule": "Successful GET for an existing numeric ID must return HTTP 200",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "userId": 1,
+      "id": 1,
+      "title": "t",
+      "body": "b"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 12 #6: 'for existing / valid' is the normal run",
+    "request_url": "https://jsonplaceholder.typicode.com/posts/1"
+  },
+  {
+    "rule": "GET /posts must return 200 for valid integer userId",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "userId": 1,
+      "id": 1,
+      "title": "t",
+      "body": "b"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 12 #6: 'for existing / valid' is the normal run",
+    "request_url": "https://jsonplaceholder.typicode.com/posts?userId=1"
+  },
+  {
+    "rule": "Must return 200 for existing resources",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "userId": 1,
+      "id": 1,
+      "title": "t",
+      "body": "b"
+    },
+    "expected": "pass",
+    "is_assertion_card": true,
+    "note": "round 12 #6: 'for existing / valid' is the normal run",
+    "request_url": "https://jsonplaceholder.typicode.com/posts/1"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Requests within rate‑limit succeed",
+      "expected": {
+        "status_code": 200,
+        "validation_rules": [
+          "'limit' must be present"
+        ]
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "id": 1
+      }
+    ],
+    "expected": "not_verifiable",
+    "note": "round 12 #7: a Unicode-hyphen rate-limit card is a load test"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "positive",
+      "title": "Slow response handling",
+      "expected": {
+        "status_code": 200
+      }
+    },
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": 1,
+      "name": "Leanne Graham",
+      "email": "Sincere@april.biz"
+    },
+    "expected": "not_verifiable",
+    "note": "round 12 #7: 'slow' is a load word"
+  },
+  {
+    "case": {
+      "id": "TC-1",
+      "category": "negative",
+      "title": "Invalid X-API-Key returns 401",
+      "expected": {
+        "status_code": 401
+      },
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-API-Key": "made-up"
+        }
+      }
+    },
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "error": "unauthorized"
+    },
+    "expected": "pass",
+    "note": "round 12 #7: X-API-Key login test sends the fixed test value"
   }
 ]

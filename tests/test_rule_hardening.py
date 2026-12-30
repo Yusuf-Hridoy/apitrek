@@ -202,8 +202,10 @@ def test_absence_rule_exports_as_not_in(rule, grounded):
     script = generate_pytest_script(ENDPOINT, "GET", data)
     funcs = _test_functions(script)
     body = ast.unparse(next(f for n, f in funcs.items() if n.startswith("test_assertion_")))
-    assert f"assert not _has_key(data, '{key}')" in body
+    # Round 12: names match loosely ("Password" is 'password'), as in the app.
+    assert f"_assert_absent(_absent_hit(data, '{key}'), '{key}')" in body
     assert "def _has_key(data, key):" in script
+    assert "def _absent_hit(data, key, deep=True):" in script
     assert "pytest.mark.skip" not in body
     assert f"data['{key}']" not in body and f'data["{key}"]' not in body
 
@@ -219,7 +221,7 @@ def test_absent_field_in_the_sample_is_never_type_checked():
     data["sample_response"] = {"id": 1, "password": "x"}
     data["positive_test_cases"][0]["expected"]["validation_rules"] = ["Must not expose a 'password' field"]
     script = generate_pytest_script(ENDPOINT, "GET", data)
-    assert "assert not _has_key(data, 'password')" in script
+    assert "_assert_absent(_absent_hit(data, 'password'), 'password')" in script
     assert 'data["password"]' not in script
 
 

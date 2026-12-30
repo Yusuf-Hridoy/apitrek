@@ -25,6 +25,8 @@ from core import security_scanner, test_executor
 from core.deterministic_generator import generate_deterministic_cases
 from core.security_scanner import execute_security_test, generate_security_tests
 from core.test_executor import (
+    SECURITY_STATUS_ONLY_REASON,
+    status_only_reason,
     LOAD_TEST_REASON,
     MISBEHAVING_SERVER_REASON,
     _run_assertion_rule,
@@ -69,6 +71,12 @@ def details(result):
     return " ".join(a.get("detail", "") for a in result["assertion_results"])
 
 
+def reason_for(title):
+    """Round 12: a security title gets the security reason, any other
+    content title the content reason."""
+    return status_only_reason({"title": title, "expected": {"status_code": 200}})
+
+
 # --- 1. status-only cards about the reply's content --------------------------------------
 
 CONTENT_TITLES = [
@@ -92,7 +100,7 @@ PLAIN_TITLES = [
 def test_content_card_status_only_is_needs_review(title):
     result = run_card(card(title))
     assert result["outcome"] == "needs_review", details(result)
-    assert CONTENT in details(result)
+    assert reason_for(title) in details(result)
 
 
 @pytest.mark.parametrize("title", PLAIN_TITLES)
@@ -136,10 +144,13 @@ def test_exports_skip_a_status_only_content_card():
                                          rules=["Must not expose a 'password' field"])]}
     script = generate_pytest_script("https://x.io/users/1", "GET", data)
     # The status is still checked first (a wrong status fails, as in the
-    # app); a right one is a skip with the same reason.
-    assert script.count(f"pytest.skip({CONTENT!r})") == 1
+    # app); a right one is a skip with the same reason (round 12: the
+    # security reason, as "Password" is a security word).
+    assert script.count(f"pytest.skip({SECURITY_STATUS_ONLY_REASON!r})") == 1
     collection = generate_postman_collection("https://x.io/users/1", "GET", data)
-    assert collection.count(json.dumps(CONTENT)[1:-1]) == 1
+    exec_text = "\n".join(line for item in json.loads(collection)["item"]
+                          for event in item.get("event", []) for line in event["script"]["exec"])
+    assert exec_text.count(json.dumps(SECURITY_STATUS_ONLY_REASON)[1:-1]) == 1
     assert "[200].indexOf(pm.response.code) >= 0" in collection
 
 

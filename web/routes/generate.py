@@ -22,6 +22,7 @@ from core.auth_check import classify_auth, is_auth_test
 from core.live_fetcher import (
     fetch_api_response, fetch_with_status, InvalidTargetError, LiveFetchError,
 )
+from core.test_executor import WRITE_METHODS
 from core.stability_check import (
     apply_stability_to_assertions,
     compare_responses,
@@ -107,6 +108,10 @@ class GenerateRequest(BaseModel):
     )
     sample_response: Optional[Any] = Field(
         default=None, description="Optional sample JSON response (manual fallback)"
+    )
+    write_confirmed: bool = Field(
+        default=False,
+        description="The user confirmed that auto-fetch may send a POST, PUT, PATCH or DELETE",
     )
 
     model_config = ConfigDict(json_schema_extra={
@@ -210,8 +215,14 @@ def _generate_tests(request: Request, response: Response, payload: GenerateReque
     stability = None
     auth_check = None
     sample_etag = None
+    sample_status = None
+    # Round 12: getting a sample with a write method sends a real write, so
+    # it happens only after the user's confirm. Without it, Generate goes
+    # on without a sample, as when auto-fetch is off.
+    auto_fetch = payload.auto_fetch and (
+        method not in WRITE_METHODS or payload.write_confirmed)
 
-    if payload.auto_fetch:
+    if auto_fetch:
         # Coerce header values to strings for safe HTTP transmission
         headers = None
         if payload.headers:
@@ -233,6 +244,7 @@ def _generate_tests(request: Request, response: Response, payload: GenerateReque
         except LiveFetchError as e:
             raise HTTPException(status_code=502, detail=str(e))
         auth_check = classify_auth(headers, result_fetch["status"])
+        sample_status = result_fetch["status"]
         if 200 <= result_fetch["status"] < 300:
             sample_response = result_fetch["body"]
             # The real ETag: a 304 test is judged only when it sends this.
@@ -278,6 +290,7 @@ def _generate_tests(request: Request, response: Response, payload: GenerateReque
         method=method,
         sample_response=sample_response,
         auth_state=auth_check,
+        sample_status=sample_status,
     )
 
     if "_error" in result:

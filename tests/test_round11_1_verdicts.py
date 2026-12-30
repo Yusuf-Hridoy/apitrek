@@ -23,7 +23,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import pytest
 
 from core import test_executor
-from core.test_executor import STATUS_ONLY_CONTENT_REASON, STATUS_ONLY_NOTE, execute_test_case
+from core.test_executor import (STATUS_ONLY_CONTENT_REASON, STATUS_ONLY_NOTE, execute_test_case,
+                                 status_only_reason)
 from exports.postman_generator import generate_postman_collection
 from exports.python_test_generator import generate_pytest_script
 
@@ -51,6 +52,12 @@ def details(result):
     return " ".join(a.get("detail", "") for a in result["assertion_results"])
 
 
+def reason_for(title):
+    """Round 12: a security title gets the security reason, any other
+    content title the content reason."""
+    return status_only_reason({"title": title, "expected": {"status_code": 200}})
+
+
 def test_the_note_text():
     assert STATUS_ONLY_NOTE == "Only the status code was checked. Nothing in the reply body was checked."
 
@@ -67,7 +74,7 @@ def test_the_note_text():
 def test_content_title_on_status_alone_is_needs_review(title):
     result = run_card(title)
     assert result["outcome"] == "needs_review"
-    assert STATUS_ONLY_CONTENT_REASON in details(result)
+    assert reason_for(title) in details(result)
     assert not result.get("status_only")
 
 
@@ -162,7 +169,7 @@ def test_needs_review_cards_have_no_label(outcome_status, expects):
 def test_more_content_titles_need_review(title):
     result = run_card(title)
     assert result["outcome"] == "needs_review"
-    assert STATUS_ONLY_CONTENT_REASON in details(result)
+    assert reason_for(title) in details(result)
 
 
 @pytest.mark.parametrize("title", [

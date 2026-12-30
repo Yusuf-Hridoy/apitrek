@@ -62,9 +62,51 @@
         return statusOnly ? `${passed} Passed (${statusOnly} of them status only)` : `${passed} Passed`;
     }
 
+    // Round 12: a POST, PUT, PATCH or DELETE is sent only after one confirm,
+    // whether the user chose the method or a card picked another one.
+    const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
+    const WRITE_DECLINED_REASON = 'Not sent: you chose not to send write requests.';
+
+    // The write method a card sends, or null. A skipped card sends nothing.
+    function writeMethodOf(caseData, chosenMethod) {
+        if (!caseData || caseData.skip) return null;
+        const req = caseData.request || {};
+        const sent = String(req.method || chosenMethod || 'GET').toUpperCase();
+        return WRITE_METHODS.includes(sent) ? sent : null;
+    }
+
+    // "POST", "POST or DELETE", "POST, PUT or DELETE".
+    function joinMethods(methods) {
+        const list = [...new Set(methods)];
+        return list.length > 1
+            ? `${list.slice(0, -1).join(', ')} or ${list[list.length - 1]}`
+            : (list[0] || '');
+    }
+
+    function hostOf(endpoint) {
+        try {
+            return new URL(endpoint).host;
+        } catch (e) {
+            return 'your API';
+        }
+    }
+
+    // "3 tests send POST or DELETE to api.x.io. On a real API that can create
+    // or change data. Send them?"
+    function writesConfirmText(count, methods, host) {
+        const verb = count === 1 ? '1 test sends' : `${count} tests send`;
+        const ask = count === 1 ? 'Send it?' : 'Send them?';
+        return `${verb} ${joinMethods(methods)} to ${host}. On a real API that can create or change data. ${ask}`;
+    }
+
+    function sampleConfirmText(method, host) {
+        return `Getting a sample sends a real ${method} to ${host}. On a real API that can create or change data. Send it?`;
+    }
+
     const api = {
         prettyBody, resultsToSave, totalDuration, STATUS_ONLY_NOTE, isStatusOnly, badgeText,
-        passedSummary,
+        passedSummary, WRITE_METHODS, WRITE_DECLINED_REASON, writeMethodOf, joinMethods, hostOf,
+        writesConfirmText, sampleConfirmText,
     };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.ApitrekFormat = api;
