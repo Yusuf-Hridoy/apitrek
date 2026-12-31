@@ -361,7 +361,25 @@ _SECURITY_STEM_RE = re.compile(
     r"salary|salaries|date\s+of\s+birth|dob|confidential|private|"
     r"internal(?!\s+(?:server\s+)?errors?)|debug\w*|admins?|roles?|permissions?|privileges?|"
     r"escalat\w*|idor|mask(?:s|ed|ing)?|unmasked|expos\w*|leak\w*|disclos\w*|reveal\w*|"
-    r"stack\s*traces?)\b",
+    r"stack\s*traces?|"
+    # Round 12.1.
+    r"otps?|one[\s-]*time|bank\w*|account\s+numbers?|ibans?|routing\s+(?:numbers?|codes?)|"
+    r"tax\s+ids?|tins?|signing\s+keys?|private\s+keys?|encryption\s+keys?|biometrics?|"
+    r"medical|health(?![\s-]*(?:checks?|endpoint|status|probes?|z)\b)|"
+    r"auth(?:ori[sz]ation)?\s+headers?|sessions?[\s_-]*(?:ids?|cookies?|values?)|"
+    r"refresh\s+tokens?|tenants?|cross[\s-]*user)\b",
+    re.IGNORECASE,
+)
+# Round 12.1: a stem list always misses words. Almost every security title
+# claims something the reply does NOT contain ("Tax ID not returned", "Users
+# cannot read others' orders"), and a status code can never prove that.
+NEGATIVE_CONTENT_CLAIM = re.compile(
+    r"\b(?:not|never|no)\s+(?:be\s+)?(?:returned|in\s+(?:the\s+)?(?:reply|response|body|error)|"
+    r"echoed|reflected|exposed|shown|sent\s+back|included|leaked|visible|logged)\b|"
+    r"\b(?:kept|stays?|remains?)\s+(?:out|hidden|private|secret)\b|"
+    r"\b(?:excluded|omitted|absent|hidden|redacted|protected|stripped)\b"
+    r"(?!\s+(?:query|param|header\s+in\s+the\s+request))|"
+    r"\bcannot\s+(?:read|see|access|view|get)\b|\bother\s+users?'?s?\b|\bothers'(?!\w)",
     re.IGNORECASE,
 )
 # A card that expects 401/403 and whose title says access is refused tests
@@ -382,12 +400,12 @@ _ACCESS_REFUSED_RE = re.compile(
 
 def security_card(test_case: Dict[str, Any]) -> bool:
     """True for a card whose title or description is about sensitive data or
-    access, unless it expects only 401/403 and its title is about access
+    access, or claims something the reply does not contain, unless it expects only 401/403 and its title is about access
     being refused."""
     if test_case.get("rule"):
         return False
     text = _card_text(test_case)
-    if not _SECURITY_STEM_RE.search(text):
+    if not (_SECURITY_STEM_RE.search(text) or NEGATIVE_CONTENT_CLAIM.search(text)):
         return False
     codes = expected_status_codes(test_case)
     title = normalize_card_text(test_case.get("title") or test_case.get("description") or "")

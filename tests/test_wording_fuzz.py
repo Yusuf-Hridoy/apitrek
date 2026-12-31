@@ -1175,6 +1175,62 @@ def test_security_titles_on_any_status():
     tally.finish()
 
 
+# --- 16b. security claims: what the reply does not contain (round 12.1) ---------------------------
+
+# The held-out set round 12 missed, then twenty more written as "X is not …"
+# claims with no word from the stem list.
+SECURITY_CLAIM_TITLES = [
+    "OTP code is never echoed", "Tax ID not returned", "Bank account number not in reply",
+    "Signing key absent from error", "Biometric data excluded", "Medical records are protected",
+    "Auth header not reflected", "Users cannot read others' orders",
+    # Twenty more.
+    "Home address is not returned", "Phone number never echoed", "Order history not in the response",
+    "Billing details are excluded", "Payment method kept out of the reply",
+    "Loyalty points balance not exposed", "Location data is redacted",
+    "Purchase records not shown to strangers", "Customer notes are hidden",
+    "Shipping address stays private", "Device fingerprint not logged",
+    "User photos not visible to guests", "Gift card code not sent back",
+    "Driver licence number not included", "Voter ID is stripped from the reply",
+    "Login history remains hidden", "Insurance policy number not leaked",
+    "Family names are protected", "Guests cannot view member profiles",
+    "Request body not reflected in the error",
+]
+REFUSED_WITH_CODE = [("Expired token is rejected with 401", 401), ("Missing credentials return 403", 403),
+                     ("Unauthorized request is denied", 401), ("Unauthorized request is denied", 403)]
+STILL_PASS = [("Fetch user number one", 200), ("Negative numeric ID", 404),
+              ("Missing required query parameter postId", 400), ("Request without the Accept header", 200),
+              ("Harmless extra query parameter", 200), ("Empty name string", 400),
+              ("Server returns 404 for unknown user", 404), ("Health check endpoint is up", 200)]
+
+
+def test_security_claims_on_any_status():
+    tally = Tally("security claims")
+    for title, code in itertools.product(SECURITY_CLAIM_TITLES, (200, 201, 400, 404, 422)):
+        # A status code can't prove what the reply leaves out: never PASSED.
+        tally.rules += 1
+        result = _run_reply_card(title, code, expects=code)
+        tally.bad(f"{title} [{code}]", OUTCOME[result["outcome"]], "status only")
+        details = " ".join(a.get("detail", "") for a in result["assertion_results"])
+        if SECURITY_STATUS_ONLY_REASON not in details:
+            tally.wrong["P2"].append(f"{title} [{code}] (no security reason)")
+        # A wrong status still fails.
+        tally.rules += 1
+        got = OUTCOME[_run_reply_card(title, 500, expects=code)["outcome"]]
+        tally.counts[got] += 1
+        if got != "FAIL":
+            tally.wrong["P2"].append(f"{title} [{code}, got 500] ({got})")
+    for title, code in REFUSED_WITH_CODE + STILL_PASS:
+        # Refused access on its 401/403, and ordinary titles: the status is the test.
+        tally.rules += 1
+        result = _run_reply_card(title, code, expects=code)
+        got = OUTCOME[result["outcome"]]
+        tally.counts[got] += 1
+        if got != "PASS":
+            tally.wrong["P1"].append(f"{title} [{code}] ({got})")
+        _check_label(tally, title, result, judged_line=False)
+    tally.finish()
+
+
 # --- 17. loose absence names (round 12) -------------------------------------------------------------
 
 SENSITIVE_NAMES = [["password"], ["api", "key"], ["access", "token"], ["secret"], ["ssn"],
